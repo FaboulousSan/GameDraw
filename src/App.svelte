@@ -1,24 +1,30 @@
 <script lang="ts">
+  import { motionDuration, motionScrollBehavior, motionNavigation, motionHeader, motionView, prefersReducedMotion } from "./lib/ui-motion";
+  import { drawResultMotion } from "./lib/theme-motion.mjs";
+  import { drawAvailability } from "./lib/draw-availability";
   import CoverImage from "./lib/CoverImage.svelte";
   import WindowControls from "./lib/WindowControls.svelte";
   import UpdateNotification from "./lib/UpdateNotification.svelte";
-  import { onMount } from "svelte";
-  import { spring } from "svelte/motion";
+  import { onMount, untrack, tick } from "svelte";
+  import { startSessionClock } from "./lib/session-clock.mjs";
   import { fade, fly } from "svelte/transition";
   import { jouerSon } from "./lib/sons";
-  import { getCurrentWindow } from "@tauri-apps/api/window";
+  import { listen } from "@tauri-apps/api/event";
+  import { createCloseGuard } from "./lib/close-guard.mjs";
   import MenuContextuel from "./lib/MenuContextuel.svelte";
   import type { ActionMenu } from "./lib/menu-contextuel";
-  import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
-  import { Dices, Gamepad2, Timer, SlidersHorizontal, Settings, LayoutGrid } from "@lucide/svelte";
+
+  import { Dices, Gamepad2, Timer, SlidersHorizontal, Settings, LayoutGrid, LibraryBig, Activity, Search, Check, ChevronDown } from "@lucide/svelte";
   import { langueApp, tr, labelStatut, langueDepuisLocale, type LangueApp } from "./lib/i18n";
-  import { api, type GithubRelease } from "./lib/api";
+  import { api, persistenceStatus, finishWindowClose, updateHandoffReserved, compositeActive, withComposite, updateDownloadState, type GithubRelease } from "./lib/api";
   import { APP_VERSION } from "./lib/app-meta";
-  import { doitVerifierAuDemarrage } from "./lib/github-updates";
+  import { downloadBusy } from "./lib/update-download";
+  import { doitVerifierAuDemarrage, assetPourEdition, selectedDownloadAsset, editionEffective, autoDownloadAutorise, startupConsentKeys, notifyUpdateIfCurrent } from "./lib/github-updates";
   import { applyTheme } from "./lib/themes";
   import ThemePicker from "./lib/ThemePicker.svelte";
   import ConfirmDialog from "./lib/ConfirmDialog.svelte";
   import Toast from "./lib/Toast.svelte";
+  import { canReplaceToast, createToastLifetime } from "./lib/toast-lifetime";
   import BibliothequeView from "./lib/BibliothequeView.svelte";
   import BacklogView from "./lib/BacklogView.svelte";
   import StatistiquesView from "./lib/StatistiquesView.svelte";
@@ -34,29 +40,88 @@
   import { packsAImporter, type PackInclusId } from "./lib/catalogues-complets";
   import { drawAnimations, clearAnimationNodes } from "./lib/animations/animations";
   import { revealEffects } from "./lib/effects/effects";
-  import { computeRemainingMs, computeEndsAt, countdownPhase, formatDuration } from "./lib/session";
+  import { particlesRunning, stopParticles } from "./lib/effects/engine";
+  import { computeRemainingMs, computeEndsAt, countdownPhase, formatDuration, remainingPercent, segmentPercent, sessionGameName } from "./lib/session";
   import { applyDensite } from "./lib/densite";
   import { calculerStatsPourBadges, badgesDebloquables, nouveauxBadges, BADGE_DEFINITIONS, LABELS_PALIER } from "./lib/badges";
 
+  import { notificationChannels } from "./lib/notification-preferences";
+
   let config = $state<AppConfig>(DEFAULT_CONFIG);
   let availableUpdate = $state<GithubRelease | null>(null);
-  let focusUpdates = $state(false);
+  let focusUpdates = $state(0);
+  let startupCheckEpoch = 0;
+  let startupDownloadEpoch = 0;
+  let sessionNoticeEpoch = 0;
+  let badgeNoticeEpoch = 0;
+  let updateNoticeEpoch = 0;
+  // The root owns the download receipt, even if Options has been unmounted.
+  onMount(() => updateDownloadState.subscribe(state => {
+    if (state.phase !== "ready" || !state.request) return;
+    const request = state.request;
+    void majConfig({ ...config, updatesLastDownloadedTag: request.tag, updatesLastDownloadedPath: state.path,
+      updatesLastDownloadedAsset: request.assetName, updatesLastDownloadedExe: request.exe })
+      .catch(error => { void api.logError(`Enregistrement du téléchargement : ${String(error)}`).catch(() => {}); });
+  }));
+  // Local sender eligibility, not a claim that Windows permits banners.
+  async function notificationEligible(): Promise<boolean> {
+    const status = await api.windowsNotificationStatus();
+    return status === "installed" || status === "portable-ready";
+  }
+  async function dispatchWindowsNotification({ title, body }: { title: string; body: string }) {
+    await api.windowsNotificationSend(title, body);
+  }
+  async function notifyWindowsBestEffort(current: () => boolean, title: string, body: string) {
+    try {
+      await notifyUpdateIfCurrent(current, notificationEligible, () => dispatchWindowsNotification({ title, body }));
+    } catch (error) {
+      void api.logError(`Notification Windows : ${String(error)}`).catch(() => {});
+    }
+  }
   async function checkUpdatesAtStartup(saved: AppConfig) {
     if (!doitVerifierAuDemarrage(saved)) return;
+    const checkEpoch = ++startupCheckEpoch;
+    const downloadEpoch = startupDownloadEpoch;
+    const noticeEpoch = updateNoticeEpoch;
+    const nativeNoticeAllowed = () => notificationChannels(saved, "update").windows &&
+      notificationChannels(config, "update").windows && noticeEpoch === updateNoticeEpoch;
+    const checkKey = startupConsentKeys(saved).check;
+    const checkStillAllowed = () => checkEpoch === startupCheckEpoch &&
+      doitVerifierAuDemarrage(config) && startupConsentKeys(config).check === checkKey;
     try {
+      const [exe, detected] = await Promise.all([
+        api.updateExecutablePath().catch(() => ""),
+        api.updateRuntimeEdition().catch(() => "development" as const),
+      ]);
+      if (!checkStillAllowed()) return;
       const found = await api.githubReleaseCheck("FaboulousSan/GameDraw", saved.updatesChannel, APP_VERSION);
       // Éviter une notification si l'utilisateur a désactivé le contrôle entre-temps.
-      if (config.updatesAutoCheck && config.updatesChannel === saved.updatesChannel && config.updatesGithubRepo === saved.updatesGithubRepo) {
+      if (checkStillAllowed()) {
         availableUpdate = found;
         if (found) {
+          // Le téléchargement automatique est un consentement supplémentaire,
+          // jamais une autorisation d'exécuter un fichier. Édition choisie explicitement.
+          const edition = editionEffective(saved, exe, detected);
+          const installer = assetPourEdition(found.assets, edition);
+          const target = selectedDownloadAsset(found, installer, edition);
+          const stillAllowed = () => checkStillAllowed() && downloadEpoch === startupDownloadEpoch &&
+            startupConsentKeys(config).download === startupConsentKeys(saved).download &&
+            autoDownloadAutorise(config, exe, detected) && editionEffective(config, exe, detected) === edition;
+          if (target && autoDownloadAutorise(saved, exe, detected) && stillAllowed()) {
+            // Revalidate the cached file, not just the tag; a moved, corrupted or deleted file must not suppress a new download.
+            const same = saved.updatesLastDownloadedTag === found.tag && saved.updatesLastDownloadedAsset === installer && saved.updatesLastDownloadedExe === exe;
+            const alreadyReady = same && await api.githubDownloadMatches(saved.updatesLastDownloadedPath, target.digest, target.size).catch(() => false);
+            if (!alreadyReady && stillAllowed()) {
+              void api.githubReleaseDownload({repository: "FaboulousSan/GameDraw", tag: found.tag, assetName: installer, digest: target.digest, size: target.size, channel: saved.updatesChannel, exe})
+                .catch((e) => { void api.logError(`Téléchargement auto : ${String(e)}`).catch(() => {}); });
+            }
+          }
           // Notification native seulement si Windows l'autorise déjà ; aucun prompt intrusif.
           try {
-            if (await isPermissionGranted()) {
-              await sendNotification({ title: `GameDraw ${found.version}`, body: tr(config.langue,
-                `Mise à jour disponible (actuellement ${APP_VERSION}). Ouvre GameDraw pour les détails.`,
-                `Update available (currently ${APP_VERSION}). Open GameDraw for details.`) });
-            }
-          } catch { /* La notification intégrée reste disponible. */ }
+            await notifyUpdateIfCurrent(() => checkStillAllowed() && nativeNoticeAllowed(), notificationEligible, () => dispatchWindowsNotification({ title: `GameDraw ${found.version}`, body: tr(config.langue,
+              `Mise à jour disponible (actuellement ${APP_VERSION}). Ouvre GameDraw pour les détails.`,
+              `Update available (currently ${APP_VERSION}). Open GameDraw for details.`) }));
+          } catch (error) { void api.logError(`Notification Windows (mise à jour) : ${String(error)}`).catch(() => {}); }
         }
       }
     } catch (e) {
@@ -87,6 +152,7 @@
   let library = $state<GameLibrary | null>(null);
   let session = $state<DrawSession>(EMPTY_SESSION);
   let loading = $state(true);
+  let startupMirror = $state(false);
   let erreur = $state<string | null>(null);
   type NomVue = "tirage" | "bibliotheque" | "backlog" | "statistiques" | "recherche" | "options";
   const ORDRE_VUES: NomVue[] = ["tirage", "bibliotheque", "backlog", "statistiques", "recherche", "options"];
@@ -96,8 +162,14 @@
   let sensNavigation = $state(1);
 
   function allerVue(cible: NomVue) {
-    if (cible === vue) return;
+    if (cible === vue || drawPending || tirageEnCours || compositeActive() || updateHandoffReserved()) return;
     sensNavigation = ORDRE_VUES.indexOf(cible) > ORDRE_VUES.indexOf(vue) ? 1 : -1;
+    if (canvasEl) stopParticles(canvasEl);
+    justTire = false;
+    if (cible !== "options") focusUpdates = 0;
+    // A pending platform read belongs to the view that initiated it.
+    platformRequest++;
+    drawPlatformRequest = null;
     vue = cible;
   }
 
@@ -118,14 +190,42 @@
   let justTire = $state(false); // déclenche le halo lumineux du reveal
   let tirageEnCours = $state(false); // pendant l'animation de tirage
   let remainingMs = $state(0); // recalculé chaque seconde depuis session.endsAt (jamais gardé tel quel)
-  let notifieFinSession = $state(false); // évite de renotifier en boucle une fois à 0
+  // Recreated only when the absolute session deadline changes, not on each tick.
+  $effect(() => {
+    if (loading) return;
+    const endsAt = session.endsAt;
+    return untrack(() => startSessionClock({ endsAt, document, window,
+      onTick: value => { remainingMs = value; },
+      onFinish: () => {
+        const channels = notificationChannels(config, "session");
+        if (channels.internal || channels.windows) {
+          const nomPlateforme = platforms.find(p => p.id === session.platformId)?.nom;
+          const nomJeu = sessionGameName(session, library, historique);
+          const detail = [nomJeu, nomPlateforme].filter(Boolean).join(" · ");
+          const message = tr(config.langue, "Session terminée", "Session finished") + (detail ? ` : ${detail}` : "");
+          void notifierFinSession(message);
+        }
+      },
+    }));
+  });
 
   let canvasEl = $state<HTMLCanvasElement | null>(null);
   let animContainerEl = $state<HTMLDivElement | null>(null);
   let dialogConfirmation = $state<{ message: string; resolve: (v: boolean) => void } | null>(null);
   let toastMessage = $state<string | null>(null);
-  let toastType = $state<"session" | "succes">("session");
-  let toastTimeout: ReturnType<typeof setTimeout> | null = null;
+  let toastType = $state<"session" | "succes" | "warning" | "test">("session");
+  const toastLifetime = createToastLifetime(() => closeToast());
+  function closeToast() {
+    toastLifetime.clear();
+    toastMessage = null;
+  }
+  function showToast(message: string, type: "session" | "succes" | "warning" | "test") {
+    // Optional feedback must never hide an active safety warning.
+    if (!canReplaceToast(toastMessage === null ? null : toastType, type)) return;
+    toastType = type;
+    toastMessage = message;
+    toastLifetime.start(type === "warning" ? 10000 : 6000);
+  }
   let ticTimeout: ReturnType<typeof setTimeout> | null = null;
   // Filtres de tirage — volontairement NON persistés : ce sont des réglages
   // "de séance" (ce soir je veux un RPG court), pas une préférence durable.
@@ -173,7 +273,7 @@
             : tr(config.langue, "Lancer un tirage", "Start a draw"),
           icone: Dices,
           action: () => {
-            if (!tirageEnCours && !verrouRouletteRusse && selectedPlatformId && poolTotal > 0) void lancerTirage();
+            if (drawState === "ready") void lancerTirage();
           },
         },
         {
@@ -229,7 +329,12 @@
   /** Remplace le dialogue natif du système (fond blanc système, impossible à
    * styler — cf. le même problème déjà rencontré avec le <select> natif) par
    * une confirmation maison qui respecte le thème actif. */
+  function canPrepareUpdate(): boolean {
+    return !compositeActive() && !loading && !downloadBusy($updateDownloadState) && vue === "options" && !drawPending && !tirageEnCours && remainingMs <= 0 && !jeuOuvertId && !dialogConfirmation;
+  }
+
   function confirmer(message: string): Promise<boolean> {
+    if (dialogConfirmation) return Promise.resolve(false);
     return new Promise((resolve) => {
       dialogConfirmation = { message, resolve };
     });
@@ -241,10 +346,9 @@
 
   // Physique de ressort réelle (pas une transition CSS) : le reveal
   // "rebondit" légèrement au-delà de sa taille finale avant de s'y stabiliser.
-  const revealScale = spring(1, { stiffness: 0.25, damping: 0.45 });
 
   const jeuTire = $derived(
-    library && session.gameId ? library.jeux.find((j) => j.id === session.gameId) ?? null : null
+    library && library.platformId === session.platformId && session.gameId ? library.jeux.find((j) => j.id === session.gameId) ?? null : null
   );
   const poolRestant = $derived(library ? library.jeux.filter((j) => !j.dejaFait).length : 0);
   const poolTotal = $derived(library?.jeux.length ?? 0);
@@ -254,40 +358,20 @@
   // chrono, bornée pour éviter tout débordement visuel si l'horloge dérive.
   const pctTempsRestant = $derived.by(() => {
     const total = (session.goalMinutes ?? objectifEnMinutes(config.objectifParDefaut)) * 60_000;
-    if (total <= 0) return 0;
-    return Math.min(100, Math.max(0, (remainingMs / total) * 100));
+    return remainingPercent(remainingMs, total);
   });
   const jeuOuvert = $derived(library?.jeux.find((j) => j.id === jeuOuvertId) ?? null);
 
-  /** Notification Windows native (via le plugin Tauri) à la fin du compte à
-   * rebours, avec le nom du jeu ET la plateforme — demande la permission au
-   * premier besoin. Affiche aussi un toast maison (thème respecté) : la
-   * notification système est utile app minimisée, le toast prend le relais
-   * visuellement quand la fenêtre est au premier plan. */
+  /** Local audiovisual accents follow the internal delivery channel. */
   async function notifierFinSession(message: string) {
-    if (config.sonsActifs) jouerSon("finSession", config.volumeSons);
-    // Effet visuel de fin de session — volontairement FIXE (ondeChoc) et
-    // distinct de l'effet de révélation configurable : la fin du chrono
-    // doit se reconnaître immédiatement sans déclencher deux animations
-    // concurrentes sur le même canvas.
-    if (canvasEl) void revealEffects.ondeChoc(canvasEl, 1000);
-    toastMessage = message;
-    toastType = "session";
-    if (toastTimeout) clearTimeout(toastTimeout);
-    toastTimeout = setTimeout(() => (toastMessage = null), 6000);
-
-    try {
-      let accordee = await isPermissionGranted();
-      if (!accordee) {
-        const reponse = await requestPermission();
-        accordee = reponse === "granted";
-      }
-      if (accordee) {
-        sendNotification({ title: "GameDraw", body: message });
-      }
-    } catch (e) {
-      void api.logError(`notifierFinSession: ${String(e)}`);
+    const channels = notificationChannels(config, "session");
+    if (channels.internal) {
+      if (config.sonsActifs && !document.hidden) jouerSon("finSession", config.volumeSons);
+      if (canvasEl && !document.hidden && !drawPending && !particlesRunning(canvasEl)) void revealEffects.ondeChoc(canvasEl, 1000);
+      showToast(message, "session");
     }
+    const epoch = sessionNoticeEpoch;
+    if (channels.windows) void notifyWindowsBestEffort(() => notificationChannels(config, "session").windows && epoch === sessionNoticeEpoch, "GameDraw", message);
   }
 
   // --- Raccourcis clavier (v25) --------------------------------------------
@@ -304,7 +388,9 @@
   function gererRaccourci(e: KeyboardEvent) {
     // Le choix de langue du premier lancement est modal : aucun raccourci de
     // l'application ne doit agir derrière la fenêtre.
-    if (afficherChoixLanguePremierLancement || afficherChoixMisesAJourPremierLancement) return;
+    if (e.defaultPrevented || e.repeat || loading || dialogConfirmation || afficherChoixLanguePremierLancement || afficherChoixMisesAJourPremierLancement) return;
+    // Never dispatch app shortcuts behind a modal or an open custom menu.
+    if (document.querySelector('dialog[open], [aria-modal="true"], [role="menu"], [data-dropdown-menu]:not([hidden])')) return;
 
     // Échap ferme la fiche ouverte — utile même depuis un champ, c'est le
     // seul cas où on ne filtre pas la saisie.
@@ -313,11 +399,12 @@
       return;
     }
     if (estDansUnChamp(e.target) || e.ctrlKey || e.altKey || e.metaKey) return;
+    if (e.target instanceof Element && e.target.closest('button, a[href], [role="button"], [role="switch"], [role="option"], [role="menuitem"]')) return;
 
     // Espace = lancer un tirage (le geste principal de l'app).
     if (e.code === "Space" && vue === "tirage") {
       e.preventDefault(); // sinon la page défile
-      if (!tirageEnCours && !verrouRouletteRusse && selectedPlatformId && poolTotal > 0) {
+      if (drawState === "ready") {
         void lancerTirage();
       }
       return;
@@ -333,7 +420,40 @@
     }
   }
 
-  onMount(async () => {
+  const requestClose = createCloseGuard({
+    busy: () => loading || drawPending || tirageEnCours || updateHandoffReserved() || compositeActive() || downloadBusy($updateDownloadState) || Boolean(dialogConfirmation),
+    inspect: persistenceStatus,
+    sessionActive: () => remainingMs > 0,
+    confirm: (recovery, sessionActive) => confirmer(recovery
+      ? tr(config.langue, "Certaines écritures ont échoué ou une récupération est nécessaire. Quitter malgré le risque de perdre les changements non enregistrés ? Les journaux seront conservés.", "Some saves failed or recovery is needed. Quit despite the risk of losing unsaved changes? Journals will be preserved.")
+      : sessionActive ? tr(config.langue, "Une session chronométrée est encore active. Quitter quand même GameDraw ?", "A timed session is still active. Exit GameDraw anyway?") : ""),
+    finish: finishWindowClose,
+    blocked: (reason, error) => {
+      showToast(reason === "busy"
+        ? tr(config.langue, "Une opération est en cours. Réessaie de fermer après sa fin.", "An operation is running. Try closing again when it finishes.")
+        : `${tr(config.langue, "Fermeture refusée", "Close refused")} : ${String(error)}`, "warning");
+    },
+  });
+
+  onMount(() => {
+    let disposed = false;
+    let stop: (() => void) | undefined;
+    // Register the shared native/tray close listener before disk initialization.
+    void listen<boolean>("gamedraw:close-request", event => { if (!disposed) void requestClose(event.payload === true); })
+      .then(unlisten => { if (disposed) unlisten(); else stop = unlisten; })
+      .catch(error => { void api.logError(`close listener: ${String(error)}`).catch(() => {}); })
+      .then(() => { if (!disposed) void initialize(); });
+    return () => {
+      disposed = true;
+      stop?.();
+      toastLifetime.clear();
+      if (ticTimeout) clearTimeout(ticTimeout);
+      if (canvasEl) stopParticles(canvasEl);
+      if (dialogConfirmation) repondreDialogue(false);
+    };
+  });
+
+  async function initialize() {
     try {
       // Ne pas déduire le premier lancement du contenu de config.json : une
       // ancienne installation possède déjà une langue migrée en v29. On teste
@@ -344,7 +464,7 @@
       } catch (e) {
         // Une impossibilité de sonder le fichier ne doit pas bloquer l'app :
         // on considère prudemment qu'il existe et on journalise seulement.
-        void api.logError(`config_exists: ${String(e)}`);
+        void api.logError(`config_exists: ${String(e)}`).catch(() => {});
       }
 
       config = await api.loadConfig();
@@ -363,9 +483,10 @@
       }
       applyTheme(config.theme);
       applyDensite(config.densite);
-      // Une seule vérification non bloquante, sans téléchargement ni installation.
-      void checkUpdatesAtStartup(config);
-      await api.definirIconeFenetre(config.iconeFenetre);
+      // Optional appearance failures must not abort library initialization.
+      await api.definirIconeFenetre(config.iconeFenetre).catch(e => {
+        void api.logError(`icone initiale: ${String(e)}`).catch(() => {});
+      });
 
       platforms = await api.listPlatforms();
       if (platforms.length === 0) {
@@ -388,22 +509,15 @@
       // absolue rechargée du disque — c'est ce qui permet au compte à
       // rebours de "reprendre" correctement après une fermeture complète.
       remainingMs = computeRemainingMs(session.endsAt);
-      setInterval(() => {
-        remainingMs = computeRemainingMs(session.endsAt);
-        if (session.endsAt && remainingMs <= 0 && !notifieFinSession) {
-          notifieFinSession = true;
-          if (config.notifierFinSession) {
-            const nomPlateforme = platforms.find((p) => p.id === session.platformId)?.nom;
-            const message = `${tr(config.langue, "Session terminée", "Session finished")} : ${jeuTire?.nom ?? ""}${nomPlateforme ? ` (${nomPlateforme})` : ""}`;
-            void notifierFinSession(message);
-          }
-        }
-      }, 1000);
+      // Do not start optional network work before local data has loaded.
+      void checkUpdatesAtStartup(config);
+
     } catch (e) {
       erreur = String(e);
-      void api.logError(`onMount: ${erreur}`);
+      void api.logError(`onMount: ${erreur}`).catch(() => {});
     } finally {
       loading = false;
+      if (!erreur) startupMirror = true;
       // Confirmer le PREMIER affichage réel, pas seulement la réussite de la compilation Rust.
       // requestAnimationFrame attend que Svelte ait affiché la vue ou le message d'erreur.
       requestAnimationFrame(() => {
@@ -417,38 +531,71 @@
       });
     }
 
-    // Confirmation avant de quitter complètement l'app si une session
-    // chronométrée est active (pas de confirmation pour un changement de
-    // thème ou autre action anodine).
-    const fenetre = getCurrentWindow();
-    await fenetre.onCloseRequested(async (event) => {
-      if (remainingMs > 0) {
-        event.preventDefault();
-        const confirme = await confirmer(tr(config.langue, "Une session chronométrée est encore active. Fermer quand même l'application ?", "A timed session is still active. Close the application anyway?"));
-        if (confirme) await fenetre.destroy();
-      }
-    });
-  });
+  }
 
+  let platformRequest = 0;
   async function changerPlateforme(id: string) {
+    if (drawPending || tirageEnCours || compositeActive() || updateHandoffReserved()) return;
+    const request = ++platformRequest;
+    const next = await api.loadGames(id);
+    if (request !== platformRequest || drawPending || tirageEnCours || compositeActive() || updateHandoffReserved()) return;
+    // Never pair a new platform ID with the previous platform's in-memory games.
     selectedPlatformId = id;
     justTire = false;
-    library = await api.loadGames(id);
+    library = next;
+  }
+
+  // The draw rail owns only its latest pending platform request. The search
+  // path retains its existing error handling and selection semantics.
+  let drawPlatformRequest = $state<number | null>(null);
+  async function selectDrawPlatform(id: string) {
+    if (drawPending || tirageEnCours || compositeActive() || updateHandoffReserved()) return;
+    const request = platformRequest + 1;
+    drawPlatformRequest = request;
+    try {
+      await changerPlateforme(id);
+    } catch (e) {
+      if (request === platformRequest && vue === "tirage") {
+        showToast(tr(config.langue, "Impossible de charger cette plateforme. Réessaie.", "Could not load this platform. Please try again."), "warning");
+        void api.logError(String(e)).catch(() => {});
+      }
+    } finally {
+      if (drawPlatformRequest === request) drawPlatformRequest = null;
+    }
   }
 
   async function changerTheme(theme: ThemeName) {
-    config = { ...config, theme };
-    applyTheme(theme);
-    await api.saveConfig(config);
+    try { await majConfig({ ...config, theme }); }
+    catch (e) {
+      void api.logError(`theme: ${String(e)}`).catch(() => {});
+      if (config.theme === theme) showToast(tr(config.langue, "Enregistrement du thème non confirmé. Change de thème puis réessaie.", "Theme save not confirmed. Switch themes and try again."), "warning");
+    }
   }
 
   /** Callback partagé avec BibliothequeView : la bibliothèque doit rester en
    * phase avec la vue Tirage (pool restant, etc.), donc l'état vit ici et
    * pas dans le composant enfant. */
-  async function majBibliotheque(lib: GameLibrary) {
+  async function majBibliotheque(lib: GameLibrary, durableFirst = false) {
+    if (lib.platformId !== selectedPlatformId) throw new Error("La plateforme a changé ; sauvegarde refusée.");
+    if (durableFirst) {
+      await api.saveGames(lib);
+      if (lib.platformId !== selectedPlatformId) throw new Error("La plateforme a changé après la sauvegarde.");
+      library = lib;
+    } else {
+      library = lib;
+      await api.saveGames(lib);
+    }
+    void verifierNouveauxBadges().catch(e => { void api.logError(String(e)).catch(() => {}); });
+  }
+
+  // Called within the import reservation, after the native JSON commit.
+  // No second save of a potentially stale snapshot.
+  function accepterBibliothequeImportee(lib: GameLibrary) {
+    if (lib.platformId !== selectedPlatformId) throw new Error("La plateforme a changé ; redémarre GameDraw.");
     library = lib;
-    await api.saveGames(lib);
-    void verifierNouveauxBadges();
+  }
+  function terminerImportBibliotheque() {
+    void verifierNouveauxBadges().catch(e => { void api.logError(String(e)).catch(() => {}); });
   }
 
   /** Importe les listes fournies dans les bonnes bibliothèques, y compris
@@ -456,6 +603,7 @@
    * Chaque plateforme est sauvegardée avant de passer à la suivante.
    */
   async function importerPacksInclus(id: PackInclusId): Promise<{ ajoutes: number; ignores: number }> {
+    return withComposite(async () => {
     let ajoutes = 0;
     let ignores = 0;
     for (const pack of packsAImporter(id)) {
@@ -474,6 +622,7 @@
       ignores += resultat.ignores;
     }
     return { ajoutes, ignores };
+    });
   }
 
   async function majConfig(cfg: AppConfig) {
@@ -483,11 +632,24 @@
     if (cfg.theme && !cfg.themesEssayes.includes(cfg.theme)) {
       cfg = { ...cfg, themesEssayes: [...cfg.themesEssayes, cfg.theme] };
     }
+    const previous = config;
+    const oldConsent = startupConsentKeys(previous), newConsent = startupConsentKeys(cfg);
+    if (oldConsent.check !== newConsent.check) startupCheckEpoch++;
+    if (oldConsent.check !== newConsent.check || !cfg.updatesAutoCheck) availableUpdate = null;
+    if (oldConsent.download !== newConsent.download) startupDownloadEpoch++;
+    if (notificationChannels(previous, "session").windows !== notificationChannels(cfg, "session").windows) sessionNoticeEpoch++;
+    if (notificationChannels(previous, "succes").windows !== notificationChannels(cfg, "succes").windows) badgeNoticeEpoch++;
+    if (notificationChannels(previous, "update").windows !== notificationChannels(cfg, "update").windows) updateNoticeEpoch++;
+    if ((toastType === "session" || toastType === "succes") && !notificationChannels(cfg, toastType).internal) closeToast();
     config = cfg;
-    applyTheme(cfg.theme);
-    applyDensite(cfg.densite);
-    await api.definirIconeFenetre(cfg.iconeFenetre);
+    if (previous.theme !== cfg.theme) applyTheme(cfg.theme);
+    if (previous.densite !== cfg.densite) applyDensite(cfg.densite);
+    // Queue the snapshot before any asynchronous icon work: rapid theme changes
+    // must not save an older configuration after a newer one.
     await api.saveConfig(cfg);
+    if (previous.iconeFenetre !== cfg.iconeFenetre && config.iconeFenetre === cfg.iconeFenetre) {
+      await api.definirIconeFenetre(cfg.iconeFenetre);
+    }
   }
 
   async function choisirLanguePremierLancement(langue: LangueApp) {
@@ -519,9 +681,10 @@
 
   /** Fiche du jeu — partagée entre Bibliothèque, Backlog et Recherche
    * globale (une seule instance rendue au niveau racine, pas une par vue). */
-  function sauvegarderPatchFiche(gameId: string, patch: Partial<GameLibrary["jeux"][number]>) {
-    if (!library) return;
-    void majBibliotheque(modifierJeu(library, gameId, patch));
+  async function sauvegarderPatchFiche(gameId: string, patch: Partial<GameLibrary["jeux"][number]>, platformId = selectedPlatformId) {
+    if (!library || library.platformId !== platformId || !library.jeux.some(j => j.id === gameId))
+      throw new Error("La fiche ou la plateforme a changé ; aucune autre fiche n’a été modifiée.");
+    await majBibliotheque(modifierJeu(library, gameId, patch));
   }
 
   function supprimerJeuFiche(gameId: string) {
@@ -535,10 +698,19 @@
    * d'abord : un seul jeu de données chargé à la fois, cohérent avec le
    * reste de l'architecture (pas de bibliothèques multiples en mémoire). */
   async function ouvrirJeuFiche(platformId: string, gameId: string) {
-    if (platformId !== selectedPlatformId) {
-      await changerPlateforme(platformId);
+    if (vue !== "recherche" || drawPending || tirageEnCours || compositeActive() || updateHandoffReserved()) return;
+    // The same-platform path must invalidate an older cross-platform read too.
+    const request = platformRequest + 1;
+    try {
+      if (platformId !== selectedPlatformId) await changerPlateforme(platformId);
+      else platformRequest++;
+      if (request !== platformRequest || vue !== "recherche" || drawPending || tirageEnCours || compositeActive() || updateHandoffReserved()) return;
+      if (selectedPlatformId === platformId && library?.jeux.some(j => j.id === gameId)) jeuOuvertId = gameId;
+    } catch (e) {
+      if (request !== platformRequest || vue !== "recherche") return;
+      showToast(tr(config.langue, "Impossible d’ouvrir cette fiche. Réessaie.", "Could not open this game. Please try again."), "warning");
+      void api.logError(String(e)).catch(() => {});
     }
-    jeuOuvertId = gameId;
   }
 
   async function effacerHistorique() {
@@ -549,14 +721,33 @@
   }
 
   async function majBadges(b: Badges) {
+    const known = new Set(badges.debloquees.map(entry => entry.id));
+    const nouveaux = b.debloquees.filter(entry => !known.has(entry.id)).map(entry => entry.id);
+    const badgeCanvas = canvasEl;
+    const badgeSession = session.drawnAt;
     badges = b;
     await api.saveBadges(b);
+    const premier = BADGE_DEFINITIONS.find((d) => d.id === nouveaux[0]);
+    const channels = notificationChannels(config, "succes");
+    if (premier && (channels.internal || channels.windows)) {
+      const palierTxt = premier.palier ? ` (${LABELS_PALIER[premier.palier]})` : "";
+      const message = `🏆 ${tr(config.langue, "Succès débloqué", "Achievement unlocked")} : ${premier.label}${palierTxt}`;
+      if (channels.internal) showToast(message, "succes");
+
+      const epoch = badgeNoticeEpoch;
+      if (channels.windows) void notifyWindowsBestEffort(() => notificationChannels(config, "succes").windows && epoch === badgeNoticeEpoch, "GameDraw", message);
+
+      // Do not replace an active draw effect, or schedule a stale one later.
+      if (channels.internal && !document.hidden && canvasEl && canvasEl === badgeCanvas && session.drawnAt === badgeSession && !drawPending && !particlesRunning(canvasEl)) {
+        void revealEffects.feuxArtifice(canvasEl, 1400);
+      }
+      if (channels.internal && config.sonsActifs && !drawPending && !document.hidden) jouerSon("succes", config.volumeSons);
+    }
   }
 
   /** Vérification légère (bibliothèque de la plateforme active + historique
    * déjà en mémoire, pas de rechargement des autres plateformes) après un
-   * tirage — le seul moment où un nouveau succès mérite une petite fête
-   * immédiate. Les succès "collection"/"explorateur" qui ont besoin de
+   * tirage. Les succès "collection"/"explorateur" qui ont besoin de
    * TOUTES les plateformes se rattrapent à l'ouverture de l'onglet Succès. */
   async function verifierNouveauxBadges() {
     if (!library) return;
@@ -576,40 +767,23 @@
       ...badges,
       debloquees: [...badges.debloquees, ...nouveaux.map((id) => ({ id, dateDebloquee: maintenant }))],
     });
-    const premier = BADGE_DEFINITIONS.find((d) => d.id === nouveaux[0]);
-    if (premier && config.notifierSucces) {
-      const palierTxt = premier.palier ? ` (${LABELS_PALIER[premier.palier]})` : "";
-      const message = `🏆 ${tr(config.langue, "Succès débloqué", "Achievement unlocked")} : ${premier.label}${palierTxt}`;
-      toastMessage = message;
-      toastType = "succes";
-      if (toastTimeout) clearTimeout(toastTimeout);
-      toastTimeout = setTimeout(() => (toastMessage = null), 6000);
 
-      try {
-        let accordee = await isPermissionGranted();
-        if (!accordee) {
-          const reponse = await requestPermission();
-          accordee = reponse === "granted";
-        }
-        if (accordee) sendNotification({ title: "GameDraw", body: message });
-      } catch {
-        // Notification système best-effort, jamais bloquant.
-      }
-
-      // Feu d'artifice fixe (pas l'effet de révélation configuré par
-      // l'utilisateur) — décalé pour ne jamais se superposer à celui du
-      // tirage lui-même, qui vient de jouer juste avant.
-      if (canvasEl) {
-        setTimeout(() => {
-          if (canvasEl) void revealEffects.feuxArtifice(canvasEl, 1400);
-          if (config.sonsActifs) jouerSon("succes", config.volumeSons);
-        }, 900);
-      }
-    }
   }
 
+  let drawPending = $state(false);
+  let drawSaving = $state(false);
+  const drawState = $derived(drawAvailability({
+    platform: !!selectedPlatformId && !!library, platformLoading: drawPlatformRequest !== null,
+    busy: drawPending || tirageEnCours, locked: verrouRouletteRusse, total: poolTotal, eligible: poolFiltreCount,
+  }));
   async function lancerTirage() {
-    if (!selectedPlatformId || !library || tirageEnCours || !animContainerEl) return;
+    if (drawState !== "ready" || !selectedPlatformId || !library || !animContainerEl || compositeActive() || updateHandoffReserved()) return;
+    if (persistenceStatus().sealed) {
+      erreur = tr(config.langue, "Redémarre GameDraw avant un nouveau tirage.", "Restart GameDraw before another draw.");
+      return;
+    }
+    drawPending = true;
+    const platformAtRequest = selectedPlatformId;
     erreur = null;
     try {
       // Avertissement si une session chronométrée est encore active — le
@@ -620,6 +794,7 @@
         if (!confirme) return;
       }
 
+      if (selectedPlatformId !== platformAtRequest || !animContainerEl || compositeActive() || updateHandoffReserved()) return;
       // Filtres appliqués AVANT le tirage (v24) : le pool est restreint, le
       // tirage reste un vrai hasard sur ce sous-ensemble.
       const poolFiltre = appliquerFiltres(library, filtres);
@@ -643,7 +818,7 @@
         jeux: library.jeux.map((j) => majParId.get(j.id) ?? (multi.cycleReset ? { ...j, dejaFait: false } : j)),
       };
       const result = { game: multi.games[0], library: libraryComplete, cycleReset: multi.cycleReset };
-      jeuxTiresMultiples = multi.games.length > 1 ? multi.games : [];
+      const nextMultiple = multi.games.length > 1 ? multi.games : [];
 
       // Journal d'usage (v26) — écrit une seule fois par fonctionnalité, et
       // seulement si la valeur change réellement (évite une écriture disque
@@ -652,76 +827,92 @@
       if (multi.games.length > 1 && !config.aUtiliseTirageMultiple) usageMaj.aUtiliseTirageMultiple = true;
       if (config.rouletteRusse && !config.aUtiliseRouletteRusse) usageMaj.aUtiliseRouletteRusse = true;
       if (filtresActifs(filtres) && !config.aUtiliseFiltres) usageMaj.aUtiliseFiltres = true;
-      if (Object.keys(usageMaj).length > 0) void majConfig({ ...config, ...usageMaj });
+      if (Object.keys(usageMaj).length > 0) void majConfig({ ...config, ...usageMaj }).catch(e => { void api.logError(String(e)).catch(() => {}); });
 
+      platformRequest++;
       tirageEnCours = true;
       justTire = false;
-      clearAnimationNodes(animContainerEl);
+      if (canvasEl) stopParticles(canvasEl);
+      const drawContainer = animContainerEl;
+      clearAnimationNodes(drawContainer);
 
       const sample = sampleNames(result.library, 8, result.game.id);
       // Tics rythmés pendant l'animation — cadence qui ralentit
       // progressivement, comme une roue qui s'arrête. Nettoyé dans tous les
       // cas via le finally plus bas.
-      if (config.sonsActifs) {
+      if (config.sonsActifs && !prefersReducedMotion()) {
         let delaiTic = 90;
         const tic = () => {
+          if (document.hidden || !drawContainer.isConnected || prefersReducedMotion()) { ticTimeout = null; return; }
           jouerSon("tic", config.volumeSons * 0.5);
           delaiTic = Math.min(delaiTic * 1.13, 380);
           ticTimeout = setTimeout(tic, delaiTic);
         };
         ticTimeout = setTimeout(tic, delaiTic);
       }
-      await drawAnimations[config.animationStyle]({
-        container: animContainerEl,
-        duration: config.animationDurationMs,
-        winner: result.game.nom,
-        sample,
-      });
-      clearAnimationNodes(animContainerEl);
+      try {
+        if (!prefersReducedMotion()) await drawAnimations[config.animationStyle]({
+          container: drawContainer,
+          duration: config.animationDurationMs,
+          winner: result.game.nom,
+          sample,
+        });
+      } catch (e) {
+        // Presentation failure must not discard an already selected result.
+        void api.logError(`animation tirage: ${String(e)}`).catch(() => {});
+      }
+      clearAnimationNodes(drawContainer);
+      if (ticTimeout) { clearTimeout(ticTimeout); ticTimeout = null; }
 
-      library = result.library;
       const objectifMinutes = objectifEnMinutes(config.objectifParDefaut);
-      session = {
+      const nextSession: DrawSession = {
         schemaVersion: SCHEMA_VERSION,
-        platformId: selectedPlatformId,
+        platformId: platformAtRequest,
         gameId: result.game.id,
         drawnAt: new Date().toISOString(),
         goalMinutes: objectifMinutes,
         endsAt: computeEndsAt(objectifMinutes),
       };
-      notifieFinSession = false;
-      remainingMs = computeRemainingMs(session.endsAt);
-
-      await api.saveGames(library);
-      await api.saveSession(session);
-
-      historique = {
+      const nextHistorique: Historique = {
         ...historique,
         entrees: [
           ...historique.entrees,
           {
-            platformId: selectedPlatformId,
+            platformId: platformAtRequest,
             gameId: result.game.id,
             nom: result.game.nom,
-            drawnAt: session.drawnAt!,
+            drawnAt: nextSession.drawnAt!,
             goalMinutes: objectifMinutes,
           },
-        ].slice(-config.nombreHistorique),
+        ].slice(-Math.max(1, config.nombreHistorique)),
       };
-      await api.saveHistorique(historique);
-      void verifierNouveauxBadges();
+      // Publish the result only after the native transaction has completed.
+      drawSaving = true;
+      await api.commitDraw(result.library, nextSession, nextHistorique);
+      drawSaving = false;
+      library = result.library;
+      session = nextSession;
+      historique = nextHistorique;
+      jeuxTiresMultiples = nextMultiple;
+      remainingMs = computeRemainingMs(session.endsAt);
+      void verifierNouveauxBadges().catch(e => { void api.logError(String(e)).catch(() => {}); });
 
-      requestAnimationFrame(() => (justTire = true));
-
-      // Le "punch" : on force une valeur hors cible, le spring rebondit
-      // naturellement en revenant vers 1 (physique, pas un keyframe figé).
-      revealScale.set(0.94, { hard: true });
-      requestAnimationFrame(() => revealScale.set(1));
-      if (canvasEl) void revealEffects[config.revealEffect](canvasEl, config.revealDurationMs);
-      if (config.sonsActifs) jouerSon("revelation", config.volumeSons);
+      // Measure the actual result panel, not the preceding animation container.
+      if (animContainerEl) clearAnimationNodes(animContainerEl);
+      tirageEnCours = false;
+      await tick();
+      justTire = !prefersReducedMotion() && !document.hidden;
+      // Only decorative layers animate; the cover stays still.
+      try {
+        if (canvasEl && justTire) void revealEffects[config.revealEffect](canvasEl, config.revealDurationMs)
+          .catch(e => { void api.logError(`effet révélation: ${String(e)}`).catch(() => {}); });
+        if (config.sonsActifs && !document.hidden) jouerSon("revelation", config.volumeSons);
+      } catch (e) {
+        void api.logError(`effet révélation: ${String(e)}`).catch(() => {});
+      }
     } catch (e) {
       erreur = String(e);
-      void api.logError(`lancerTirage: ${erreur}`);
+      void api.logError(`lancerTirage: ${erreur}`).catch(() => {});
     } finally {
       // Arrêt des tics dans TOUS les cas (succès, erreur, pool vide) —
       // sinon ils continueraient indéfiniment après le tirage.
@@ -729,7 +920,10 @@
         clearTimeout(ticTimeout);
         ticTimeout = null;
       }
+      if (animContainerEl) clearAnimationNodes(animContainerEl);
+      drawSaving = false;
       tirageEnCours = false;
+      drawPending = false;
     }
   }
 </script>
@@ -738,53 +932,68 @@
 
 <!-- Une seule barre haute : thème GameDraw + navigation + contrôles natifs.
      La zone brand / l'espace libre restent déplaçables en mode frameless. -->
-<div class="window-chrome" data-tauri-drag-region>
+<div class="window-chrome" data-tauri-drag-region use:motionHeader>
+  <span class="header-sheen-clip" aria-hidden="true"><span class="header-sheen" data-header-sheen></span></span>
   <div class="brand" data-tauri-drag-region>
-    <span class="brand-logo" data-tauri-drag-region><Gamepad2 size={22} strokeWidth={2.2} color="var(--accent)" /></span>
+    <span class="brand-logo" data-tauri-drag-region aria-hidden="true"><svg class="brand-crystal" viewBox="0 0 36 36" fill="none"><path d="M4 13V9a5 5 0 0 1 5-5h7M32 23v4a5 5 0 0 1-5 5h-7" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" opacity=".8"/><path d="M8 28 28 8" stroke="currentColor" stroke-width=".8" opacity=".14"/></svg><Gamepad2 class="brand-glyph" size={21} strokeWidth={1.9} /></span>
     <h1 data-tauri-drag-region>GameDraw</h1>
   </div>
   <div class="window-navigation">
     {#if !loading}
-      <nav class="onglets">
-          <button class="onglet" class:active={vue === "tirage"} onclick={() => allerVue("tirage")}>{tr(config.langue, "Tirage", "Draw")}</button>
+      <nav class="onglets" use:motionNavigation aria-label={tr(config.langue, "Navigation principale", "Main navigation")}>
+          <span class="nav-motion-rail" data-nav-rail aria-hidden="true"></span>
+          <button class="onglet" class:active={vue === "tirage"} aria-current={vue === "tirage" ? "page" : undefined} onclick={() => allerVue("tirage")}><Dices size={15} aria-hidden="true"/><span>{tr(config.langue, "Tirage", "Draw")}</span></button>
           {#if !estMasque("bibliotheque")}
-            <button class="onglet" class:active={vue === "bibliotheque"} onclick={() => allerVue("bibliotheque")}>
-              {tr(config.langue, "Bibliothèque", "Library")}
+            <button class="onglet" class:active={vue === "bibliotheque"} aria-current={vue === "bibliotheque" ? "page" : undefined} onclick={() => allerVue("bibliotheque")}>
+              <LibraryBig size={15} aria-hidden="true"/><span>{tr(config.langue, "Bibliothèque", "Library")}</span>
             </button>
           {/if}
           {#if !estMasque("backlog")}
-            <button class="onglet" class:active={vue === "backlog"} onclick={() => allerVue("backlog")}>Backlog</button>
+            <button class="onglet" class:active={vue === "backlog"} aria-current={vue === "backlog" ? "page" : undefined} onclick={() => allerVue("backlog")}><LayoutGrid size={15} aria-hidden="true"/><span>Backlog</span></button>
           {/if}
           {#if !estMasque("statistiques")}
-            <button class="onglet" class:active={vue === "statistiques"} onclick={() => allerVue("statistiques")}>
-              {tr(config.langue, "Stats", "Stats")}
+            <button class="onglet" class:active={vue === "statistiques"} aria-current={vue === "statistiques" ? "page" : undefined} onclick={() => allerVue("statistiques")}>
+              <Activity size={15} aria-hidden="true"/><span>{tr(config.langue, "Stats", "Stats")}</span>
             </button>
           {/if}
           {#if !estMasque("recherche")}
-            <button class="onglet" class:active={vue === "recherche"} onclick={() => allerVue("recherche")}>
-              {tr(config.langue, "Recherche", "Search")}
+            <button class="onglet" class:active={vue === "recherche"} aria-current={vue === "recherche" ? "page" : undefined} onclick={() => allerVue("recherche")}>
+              <Search size={15} aria-hidden="true"/><span>{tr(config.langue, "Recherche", "Search")}</span>
             </button>
           {/if}
-          <button class="onglet" class:active={vue === "options"} onclick={() => allerVue("options")}>
-            {tr(config.langue, "Options", "Settings")}
+          <button class="onglet" class:active={vue === "options"} aria-current={vue === "options" ? "page" : undefined} onclick={() => allerVue("options")}>
+            <Settings size={15} aria-hidden="true"/><span>{tr(config.langue, "Options", "Settings")}</span>
           </button>
       </nav>
       {#if config.afficherSelecteurTheme}
-        <ThemePicker value={config.theme} onChange={changerTheme} />
+        <ThemePicker langue={config.langue} value={config.theme} onChange={changerTheme} />
       {/if}
     {/if}
   </div>
   <div class="window-drag-space" data-tauri-drag-region aria-hidden="true"></div>
-  <WindowControls />
+  <WindowControls onRequestClose={() => void requestClose()} langue={config.langue} />
 </div>
 
+{#if startupMirror}
+  <div class="startup-mirror" aria-hidden="true" onanimationend={() => (startupMirror = false)}></div>
+{/if}
 <main>
-  {#if !loading && availableUpdate && config.updatesAutoCheck}
+  {#if !loading && availableUpdate && config.updatesAutoCheck && notificationChannels(config, "update").internal}
     <UpdateNotification
       release={availableUpdate}
       currentVersion={APP_VERSION}
       langue={config.langue}
-      onDetails={() => { focusUpdates = true; allerVue("options"); }}
+      onDetails={async () => {
+        allerVue("options");
+        if (vue !== "options") return;
+        const request = ++focusUpdates;
+        await tick();
+        // Repeated clicks reopen the existing updates category. Do not scroll
+        // a different view if navigation changed while Svelte was updating.
+        if (vue === "options" && focusUpdates === request) {
+          document.getElementById("gamedraw-update-download")?.scrollIntoView({ behavior: motionScrollBehavior(), block: "center" });
+        }
+      }}
       onDismiss={() => (availableUpdate = null)}
     />
   {/if}
@@ -793,26 +1002,21 @@
   {:else}
     <div class="rule"></div>
 
-    <!-- La transition doit envelopper le {#key}, PAS l'inverse : une
-         transition Svelte ne se joue que si l'élément est créé/détruit. Avec
-         le {#if} sur le style à l'extérieur, le <div> restait le même d'un
-         onglet à l'autre (le style ne change pas pendant la navigation) et
-         aucune transition ne se déclenchait — bug signalé par Sensei.
-         Ici, {#key vue} recrée le <div> à CHAQUE changement de vue, donc la
-         transition in: se rejoue à chaque fois. -->
+    <!-- Keyed views replay the finite WAAPI entrance; it cancels on input,
+         reduced-motion changes, visibility changes and destruction. -->
     {#if config.transitionOnglets === "aucune"}
       <div class="vue-fondu">
         {@render contenuVue()}
       </div>
     {:else if config.transitionOnglets === "fondu"}
       {#key vue}
-        <div class="vue-fondu" in:fade={{ duration: 170 }}>
+        <div class="vue-fondu" use:motionView={0}>
           {@render contenuVue()}
         </div>
       {/key}
     {:else}
       {#key vue}
-        <div class="vue-fondu" in:fly={{ x: sensNavigation * 34, duration: 240, opacity: 0 }}>
+        <div class="vue-fondu" use:motionView={sensNavigation}>
           {@render contenuVue()}
         </div>
       {/key}
@@ -841,7 +1045,7 @@
          l'utilisateur, pas l'inverse. Masqué pendant un tirage pour ne pas
          voler la vedette à l'animation. -->
     {#if !tirageEnCours && recapVisible}
-      <section class="recap" transition:fade={{ duration: 180 }}>
+      <section class="recap" transition:fade={{ duration: motionDuration(180) }}>
         {#if !blocRecapMasque("poolRestant")}
           <div class="bloc-recap">
             <p class="valeur-recap">{poolRestant}</p>
@@ -873,40 +1077,55 @@
     {/if}
 
     <div class="stage">
-      <section class="rail glass">
-        <p class="eyebrow">{tr(config.langue, "Plateforme", "Platform")}</p>
+      <section class="rail glass" aria-busy={drawPlatformRequest !== null}>
+        <div class="draw-rail-heading">
+          <span class="draw-rail-icon" aria-hidden="true"><Gamepad2 size={18} strokeWidth={1.8} /></span>
+          <div><p class="eyebrow">{tr(config.langue, "Plateforme", "Platform")}</p><p class="draw-rail-caption">{tr(config.langue, "Choisis ton univers", "Choose your world")}</p></div>
+        </div>
         <div class="chips">
           {#each platforms as p}
             <button
               class="chip"
               class:active={p.id === selectedPlatformId}
-              onclick={() => changerPlateforme(p.id)}
+              aria-pressed={p.id === selectedPlatformId}
+              disabled={drawPending || tirageEnCours}
+              onclick={() => selectDrawPlatform(p.id)}
             >
+              {#if p.id === selectedPlatformId}<Check size={14} aria-hidden="true" />{/if}
               {p.nom}
             </button>
           {/each}
         </div>
 
         {#if library}
-          <p class="eyebrow pool-label">{tr(config.langue, "Pool restant", "Remaining pool")}</p>
-          <div class="pool-bar">
+          <div class="draw-pool-heading">
+            <p class="eyebrow pool-label">{tr(config.langue, "Pool restant", "Remaining pool")}</p>
+            <p class="pool-count mono">{poolRestant} / {poolTotal}</p>
+          </div>
+          <div class="pool-bar" role="progressbar" aria-label={tr(config.langue, "Pool restant", "Remaining pool")} aria-valuenow={poolPct} aria-valuetext={`${poolRestant} / ${poolTotal}`}>
             <div class="pool-fill" style="width: {poolPct}%"></div>
           </div>
-          <p class="pool-count mono">{poolRestant} / {poolTotal}</p>
         {/if}
       </section>
 
       <section
         class="reveal glass"
         class:flash={justTire}
-        style="transform: scale({$revealScale})"
       >
-        <canvas class="burst" bind:this={canvasEl}></canvas>
+        <div class="reveal-sheen" aria-hidden="true"></div>
+        <canvas class="burst" aria-hidden="true" bind:this={canvasEl}></canvas>
         <div class="anim-container" class:hidden={!tirageEnCours} bind:this={animContainerEl}></div>
         {#if tirageEnCours}
-          <p class="eyebrow">{tr(config.langue, "Tirage en cours…", "Drawing…")}</p>
+          <p class="eyebrow" role="status">{drawSaving ? tr(config.langue, "Enregistrement du tirage…", "Saving draw…") : tr(config.langue, "Tirage en cours…", "Drawing…")}</p>
         {:else if jeuTire}
-          <p class="eyebrow">{tr(config.langue, "Résultat du tirage", "Draw result")}</p>
+          <p class="eyebrow reveal-label">
+            <svg class="result-seal" viewBox="0 0 24 24" fill="none" aria-hidden="true" use:drawResultMotion={justTire}>
+              <circle cx="12" cy="12" r="9" stroke="currentColor" stroke-opacity=".25" stroke-width="1.5" />
+              <circle data-result-ring cx="12" cy="12" r="9" pathLength="1" stroke="currentColor" stroke-width="1.5" stroke-dasharray="1" stroke-linecap="round" transform="rotate(-90 12 12)" />
+              <path d="m8 12 2.5 2.5L16 9" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+            {tr(config.langue, "Résultat du tirage", "Draw result")}
+          </p>
           {#if config.afficherCoverResultat && jeuTire.cover}
             <!-- Jaquette du jeu tiré (v27) — cliquable pour ouvrir la fiche,
                  puisque c'est le geste naturel qu'on tente en la voyant. -->
@@ -914,7 +1133,13 @@
               <CoverImage path={jeuTire.cover} alt={jeuTire.nom} variant="result" />
             </button>
           {/if}
-          <p class="nom-jeu">{jeuTire.nom}</p>
+          <p class="nom-jeu" role="status">{jeuTire.nom}</p>
+          {#if !config.afficherCoverResultat || !jeuTire.cover}
+            <button type="button" class="draw-details" onclick={() => (jeuOuvertId = jeuTire.id)}>
+              {tr(config.langue, "Ouvrir la fiche", "Open game details")}
+              <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m6 4 4 4-4 4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg>
+            </button>
+          {/if}
           {#if jeuxTiresMultiples.length > 1}
             <!-- Tirage multiple : les autres jeux sortis dans le même lot.
                  Le premier reste LE résultat (celui qui pilote la session) —
@@ -929,40 +1154,54 @@
             </div>
           {/if}
           {#if session.endsAt}
-            <p class="countdown mono" class:attention={phase === "attention"} class:urgent={phase === "urgent"} class:termine={phase === "termine"}>
-              <Timer size={14} strokeWidth={2.2} />
-              {phase === "termine" ? tr(config.langue, "Session terminée", "Session finished") : formatDuration(remainingMs)}
+            <p class="countdown mono" role="timer" aria-label={tr(config.langue, "Temps restant", "Time remaining")} class:attention={phase === "attention"} class:urgent={phase === "urgent"} class:termine={phase === "termine"}>
+              <span class="chrono-medallion" aria-hidden="true"><Timer size={16} strokeWidth={2.2} /></span>
+              <span>{phase === "termine" ? tr(config.langue, "Session terminée", "Session finished") : formatDuration(remainingMs)}</span>
+              {#if phase === "attention"}<span class="chrono-phase attention-label">{tr(config.langue, "Dernière moitié", "Second half")}</span>{/if}
+              {#if phase === "urgent"}<span class="chrono-phase">{tr(config.langue, "Fin proche", "Ending soon")}</span>{/if}
             </p>
             <!-- Mise en scène du temps qui passe (v28) : plusieurs styles au
                  choix, tous alimentés par le même pctTempsRestant. -->
             {#if config.styleChrono === "bombe"}
-              <div class="chrono-bombe" class:urgent={phase === "urgent"} class:termine={phase === "termine"}>
+              <div class="chrono-bombe" aria-hidden="true" class:urgent={phase === "urgent"} class:termine={phase === "termine"}>
                 <div class="meche-piste">
                   <div class="meche-restante" style="width: {pctTempsRestant}%"></div>
                   {#if phase !== "termine"}
-                    <span class="etincelle-meche" style="left: {pctTempsRestant}%">✨</span>
+                    <span class="etincelle-meche" style="left: {pctTempsRestant}%"></span>
                   {/if}
                 </div>
-                <span class="icone-bombe">{phase === "termine" ? "💥" : "💣"}</span>
+                <svg class="icone-bombe" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+                  {#if phase === "termine"}
+                    <path d="m16 2 3 8 8-4-3 9 7 3-9 3 2 8-8-5-6 6 1-9-9-3 9-4-2-8 7 4Z" fill="currentColor" opacity=".20" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+                    <path d="m12 16 3 3 5-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                  {:else}
+                    <circle cx="14" cy="19" r="10" fill="currentColor" fill-opacity=".16" stroke="currentColor" stroke-width="1.7"/>
+                    <path d="M9 15a6 6 0 0 1 4-2M19 11l2-4 4 2-2 4M23 7l2-3 3 1" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+                  {/if}
+                </svg>
               </div>
             {:else if config.styleChrono === "sablier"}
-              <div class="chrono-sablier" class:urgent={phase === "urgent"}>
+              <div class="chrono-sablier" aria-hidden="true" class:urgent={phase === "urgent"} class:termine={phase === "termine"}>
                 <div class="verre-sablier">
                   <div class="sable" style="height: {pctTempsRestant}%"></div>
                 </div>
-                <span class="icone-sablier">{phase === "termine" ? "⌛" : "⏳"}</span>
+                <svg class="icone-sablier" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+                  <path d="M7 3h18M7 29h18M10 3v5c0 4 3 6 6 8-3 2-6 4-6 8v5M22 3v5c0 4-3 6-6 8 3 2 6 4 6 8v5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+                  <path d="m12 26 4-5 4 5Z" fill="currentColor" opacity=".65"/>
+                </svg>
               </div>
             {:else if config.styleChrono === "segments"}
-              <div class="chrono-segments" class:urgent={phase === "urgent"}>
+              <div class="chrono-segments" aria-hidden="true" class:urgent={phase === "urgent"}>
                 {#each Array(20) as _, i}
                   <!-- Segments allumés proportionnellement au temps restant :
-                       le dernier s'éteint pile à zéro. -->
-                  <div class="segment" class:eteint={(i + 1) / 20 * 100 > pctTempsRestant}></div>
+                       le dernier s'éteint pile à zéro, avec remplissage partiel. -->
+                  <div class="segment" class:eteint={segmentPercent(pctTempsRestant, i) === 0} style={`--segment-fill: ${segmentPercent(pctTempsRestant, i)}%`}></div>
                 {/each}
               </div>
             {:else if config.styleChrono !== "aucun"}
               <div
                 class="barre-chrono"
+                aria-hidden="true"
                 class:attention={phase === "attention"}
                 class:urgent={phase === "urgent"}
                 class:termine={phase === "termine"}
@@ -981,6 +1220,10 @@
             <button class="lien-biblio" onclick={() => allerVue("bibliotheque")}>{tr(config.langue, "Bibliothèque", "Library")}</button>.
           </p>
         {:else}
+          <div class="draw-wait-emblem" aria-hidden="true">
+            <svg class="draw-wait-orbit" viewBox="0 0 80 80" fill="none"><circle cx="40" cy="40" r="34" stroke="currentColor" opacity=".17" stroke-dasharray="3 5"/><circle cx="40" cy="40" r="27" stroke="currentColor" opacity=".33"/><path d="M40 1v9M40 70v9M1 40h9M70 40h9" stroke="currentColor" opacity=".5" stroke-linecap="round"/></svg>
+            <span><Dices size={27} strokeWidth={1.7} /></span>
+          </div>
           <p class="eyebrow">{tr(config.langue, "En attente", "Waiting")}</p>
           <p class="placeholder">{tr(config.langue, "Lance un tirage pour révéler un jeu.", "Start a draw to reveal a game.")}</p>
         {/if}
@@ -988,12 +1231,18 @@
     </div>
 
     <div class="zone-filtres">
-      <button class="btn-filtres" class:actif={filtresActifs(filtres)} onclick={() => (panneauFiltresOuvert = !panneauFiltresOuvert)}>
-        <SlidersHorizontal size={15} strokeWidth={2.2} />
-        {tr(config.langue, "Filtres de tirage", "Draw filters")}{filtresActifs(filtres) ? tr(config.langue, " (actifs)", " (active)") : ""}
+      <button class="btn-filtres" class:actif={filtresActifs(filtres)} aria-expanded={panneauFiltresOuvert} aria-controls={panneauFiltresOuvert ? "draw-filters" : undefined} onclick={() => (panneauFiltresOuvert = !panneauFiltresOuvert)}>
+        <span class="filter-trigger-icon"><SlidersHorizontal size={16} strokeWidth={2} aria-hidden="true" /></span>
+        <span>{tr(config.langue, "Filtres de tirage", "Draw filters")}</span>
+        {#if filtresActifs(filtres)}<span class="filter-active-label"><Check size={12} aria-hidden="true"/>{tr(config.langue, "Actifs", "Active")}</span>{/if}
+        <ChevronDown size={16} class="filter-chevron" aria-hidden="true"/>
       </button>
       {#if panneauFiltresOuvert}
-        <div class="panneau-filtres" transition:fly={{ y: -8, duration: 160 }}>
+        <div id="draw-filters" class="panneau-filtres" transition:fly={{ y: -8, duration: motionDuration(160) }}>
+          <header class="filter-heading">
+            <span class="filter-emblem" aria-hidden="true"><svg class="filter-orbit" viewBox="0 0 48 48" fill="none"><circle cx="24" cy="24" r="21" stroke="currentColor" stroke-dasharray="2 4" opacity=".45"/><path d="M24 3a21 21 0 0 1 21 21" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg><SlidersHorizontal size={20} strokeWidth={1.8}/></span>
+            <div class="filter-heading-copy"><p class="eyebrow">GameDraw · Crystal</p><strong>{tr(config.langue, "Affiner le tirage", "Refine the draw")}</strong></div>
+          </header>
           <p class="aide-filtres">
             {tr(config.langue, "Restreint le pool avant le tirage. Non conservé au redémarrage — c'est un réglage de séance, pas une préférence.", "Restricts the pool before drawing. It is not kept after restart — this is a session setting, not a preference.")}
           </p>
@@ -1012,9 +1261,10 @@
               <button
                 class="chip-filtre"
                 class:active={filtres.statuts.includes(s.id)}
+                aria-pressed={filtres.statuts.includes(s.id)}
                 onclick={() => (filtres = { ...filtres, statuts: filtres.statuts.includes(s.id) ? filtres.statuts.filter((x) => x !== s.id) : [...filtres.statuts, s.id] })}
               >
-                {labelStatut(config.langue, s.id, s.label, s.integre)}
+                {#if filtres.statuts.includes(s.id)}<Check size={13} aria-hidden="true"/>{/if}<span>{labelStatut(config.langue, s.id, s.label, s.integre)}</span>
               </button>
             {/each}
           </div>
@@ -1026,16 +1276,17 @@
                 <button
                   class="chip-filtre"
                   class:active={filtres.tags.includes(t)}
+                  aria-pressed={filtres.tags.includes(t)}
                   onclick={() => (filtres = { ...filtres, tags: filtres.tags.includes(t) ? filtres.tags.filter((x) => x !== t) : [...filtres.tags, t] })}
                 >
-                  {t}
+                  {#if filtres.tags.includes(t)}<Check size={13} aria-hidden="true"/>{/if}<span>{t}</span>
                 </button>
               {/each}
             </div>
           {/if}
 
           <div class="pied-filtres">
-            <span class="compte-filtre">{config.langue === "en" ? `${poolFiltreCount} game${poolFiltreCount > 1 ? "s" : ""} in pool` : `${poolFiltreCount} jeu${poolFiltreCount > 1 ? "x" : ""} dans le pool`}</span>
+            <span class="compte-filtre" role="status"><strong class="mono">{poolFiltreCount}</strong><span>{config.langue === "en" ? `eligible game${poolFiltreCount !== 1 ? "s" : ""}` : `jeu${poolFiltreCount > 1 ? "x" : ""} éligible${poolFiltreCount > 1 ? "s" : ""}`}</span></span>
             {#if filtresActifs(filtres)}
               <button class="btn-reset-filtres" onclick={() => (filtres = { ...FILTRES_VIDES })}>{tr(config.langue, "Tout effacer", "Clear all")}</button>
             {/if}
@@ -1045,14 +1296,14 @@
     </div>
 
     <button
-      class="tirer"
+      class="tirer gd-glossy-primary"
       onclick={lancerTirage}
-      disabled={!selectedPlatformId || poolTotal === 0 || tirageEnCours || verrouRouletteRusse}
+      disabled={drawState !== "ready"}
       title={verrouRouletteRusse ? tr(config.langue, "Mode roulette russe : termine la session en cours avant de retirer", "Russian roulette mode: finish the current session before drawing again") : ""}
     >
       <Dices size={20} strokeWidth={2.2} class={tirageEnCours ? "spin" : ""} />
       {#if tirageEnCours}
-        {tr(config.langue, "Tirage…", "Drawing…")}
+        {drawSaving ? tr(config.langue, "Enregistrement…", "Saving…") : tr(config.langue, "Tirage…", "Drawing…")}
       {:else if verrouRouletteRusse}
         {tr(config.langue, "Session en cours (roulette russe)", "Session in progress (Russian roulette)")}
       {:else if config.nombreTirages > 1}
@@ -1062,8 +1313,14 @@
       {/if}
     </button>
 
+    {#if drawState === "filtered" || drawState === "platform-loading"}
+      <p class="draw-availability" role="status">
+        {drawState === "filtered" ? tr(config.langue, "Aucun jeu ne correspond aux filtres actuels.", "No games match the current filters.") : tr(config.langue, "Chargement de la plateforme…", "Loading platform…")}
+        {#if drawState === "filtered"}<button type="button" class="draw-details" onclick={() => (panneauFiltresOuvert = true)}>{tr(config.langue, "Modifier les filtres", "Edit filters")}</button>{/if}
+      </p>
+    {/if}
     {#if erreur}
-      <p class="erreur">{erreur}</p>
+      <p class="erreur" role="alert">{erreur}</p>
     {/if}
     </div>
     {:else if vue === "bibliotheque"}
@@ -1074,6 +1331,8 @@
         config={config}
         {confirmer}
         onLibraryChange={majBibliotheque}
+        onLibraryImported={accepterBibliothequeImportee}
+        onImportFinished={terminerImportBibliotheque}
         onImporterPacksInclus={importerPacksInclus}
         onConfigChange={majConfig}
         onPlatformChange={changerPlateforme}
@@ -1104,7 +1363,7 @@
     {:else if vue === "recherche"}
       <RechercheGlobaleView platforms={platforms} onOuvrirJeu={ouvrirJeuFiche} />
     {:else if vue === "options"}
-      <OptionsView config={config} historique={historique} {confirmer} onConfigChange={majConfig} onEffacerHistorique={effacerHistorique} openUpdates={focusUpdates} discoveredUpdate={availableUpdate} />
+      <OptionsView config={config} historique={historique} {confirmer} {canPrepareUpdate} onConfigChange={majConfig} onEffacerHistorique={effacerHistorique} openUpdates={focusUpdates} discoveredUpdate={availableUpdate} onNotificationPreview={(message) => showToast(message, "test")} />
     {/if}
 {/snippet}
 
@@ -1118,7 +1377,10 @@
     platformId={selectedPlatformId}
     config={config}
     {confirmer}
-    onSave={(patch) => sauvegarderPatchFiche(jeuOuvert.id, patch)}
+    onSave={async (patch, target) => {
+      try { await sauvegarderPatchFiche(target.gameId, patch, target.platformId); }
+      catch (e) { erreur = String(e); void api.logError(String(e)).catch(() => {}); throw e; }
+    }}
     onDelete={() => supprimerJeuFiche(jeuOuvert.id)}
     onClose={() => (jeuOuvertId = null)}
     onConfigChange={majConfig}
@@ -1134,7 +1396,7 @@
 {/if}
 
 {#if toastMessage}
-  <Toast message={toastMessage} type={toastType} onClose={() => (toastMessage = null)} />
+  <Toast message={toastMessage} type={toastType} onClose={closeToast} onPause={toastLifetime.pause} />
 {/if}
 
 <style>
@@ -1172,11 +1434,24 @@
   }
 
   .vue-fondu {
+    min-width: 0;
     display: flex;
     flex-direction: column;
     gap: var(--space-4);
   }
 
+  .startup-mirror {
+    position: fixed; inset: 0; z-index: 220; pointer-events: none; overflow: hidden;
+    background: linear-gradient(112deg, transparent 37%, rgba(255,255,255,.035) 44%, color-mix(in srgb,var(--accent) 15%,transparent) 49%, rgba(255,255,255,.18) 50%, rgba(255,255,255,.035) 53%, transparent 62%);
+    animation: startup-mirror-sweep 1400ms cubic-bezier(.42,0,.58,1) both;
+  }
+  @keyframes startup-mirror-sweep {
+    0% { transform: translateX(-105%); opacity: 0; }
+    18% { opacity: 1; }
+    83% { opacity: .8; }
+    100% { transform: translateX(105%); opacity: 0; }
+  }
+  @media (prefers-reduced-motion: reduce) { .startup-mirror { visibility: hidden; animation-duration: 1ms; } }
   .window-chrome {
     display: flex;
     align-items: center;
@@ -1187,11 +1462,20 @@
     min-height: 48px;
     width: 100%;
     padding: 0 10px 0 20px;
-    background: color-mix(in srgb, var(--bg) 95%, var(--card));
+    background: radial-gradient(ellipse at 9% 0%, color-mix(in srgb,var(--accent) 11%,transparent), transparent 58%),
+      linear-gradient(165deg, var(--studio-top,var(--card)), var(--bg) 86%);
+    box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 15%, transparent), 0 4px 14px color-mix(in srgb, var(--bg) 26%, transparent);
     border-bottom: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
     user-select: none;
     -webkit-user-select: none;
   }
+
+  /* T2C6 Living Header: clipped decorative layer only; menus and drag remain free. */
+  .header-sheen-clip { position: absolute; inset: 0; overflow: hidden; pointer-events: none; z-index: 0; }
+  .header-sheen { position: absolute; inset: 0; opacity: 0; pointer-events: none;
+    background: linear-gradient(112deg, transparent 30%, color-mix(in srgb, var(--accent) 9%, transparent) 44%, color-mix(in srgb, var(--text) 15%, transparent) 49%, color-mix(in srgb,var(--accent) 7%,transparent) 53%, transparent 67%); }
+  .brand, .window-navigation, .window-drag-space { position: relative; z-index: 1; }
+  @media (prefers-reduced-motion: reduce) { .header-sheen { visibility: hidden; } }
 
   .brand {
     display: flex;
@@ -1200,11 +1484,17 @@
     gap: var(--space-2);
     min-height: 48px;
   }
-  .brand-logo { display: inline-flex; align-items: center; pointer-events: none; }
+  .brand-logo { position:relative; display:inline-grid; place-items:center; flex:none; width:36px; height:36px; border-radius:11px; pointer-events:none;
+    color:var(--studio-ink,var(--accent)); border:1px solid color-mix(in srgb,var(--accent) 45%,var(--border));
+    background:linear-gradient(145deg,var(--studio-top,var(--card)),var(--studio-bottom,var(--input)));
+    box-shadow:inset 0 1px color-mix(in srgb,var(--text) 15%,transparent),0 2px 6px color-mix(in srgb,var(--bg) 35%,transparent); }
+  .brand-crystal { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; }
+  .brand-logo :global(.brand-glyph) { position:relative; }
   .brand h1 { pointer-events: none; }
   .window-drag-space { flex: 1 1 8px; align-self: stretch; min-width: 8px; }
-  .window-navigation { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
-  @media (max-width: 1050px) {
+  .window-navigation { display: flex; align-items: center; gap: var(--space-2); min-width: 0; max-width: 100%; }
+  .window-navigation :global(.gd-dropdown.compact) { flex: 0 1 auto; max-width:190px; min-width: 0; }
+  @media (max-width: 1200px) {
     .window-chrome { flex-wrap: wrap; row-gap: 0; }
     .window-navigation { order: 3; flex: 0 0 100%; justify-content: center; padding-bottom: 7px; }
     .window-drag-space { order: 1; }
@@ -1212,8 +1502,13 @@
   }
   @media (max-width: 600px) {
     .window-navigation { flex-wrap: wrap; gap: 6px; }
-    .onglets { width: 100%; overflow-x: auto; justify-content: flex-start; scrollbar-width: none; }
+    .window-navigation :global(.gd-dropdown.compact) { flex: 0 1 auto; }
+    .window-chrome { padding-left: 10px; column-gap: 6px; }
+    .onglets { width: 100%; justify-content: flex-start; }
     .onglets::-webkit-scrollbar { display: none; }
+    .brand-logo { width:32px; height:32px; }
+    .brand h1 { font-size:1.25rem; }
+    .window-navigation .onglet { padding-inline:9px; }
   }
 
   h1 {
@@ -1231,32 +1526,73 @@
   }
 
   .onglets {
+    position: relative;
     display: flex;
     gap: 4px;
     min-width: 0;
-    background: color-mix(in srgb, var(--input) 70%, transparent);
+    max-width: 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
+    background: linear-gradient(175deg,var(--studio-bottom,var(--input)),color-mix(in srgb,var(--card) 65%,var(--input)));
     border: 1px solid var(--border);
+    box-shadow: inset 0 1px 3px color-mix(in srgb,var(--bg) 30%,transparent);
     border-radius: var(--radius-sm);
-    padding: 3px;
+    padding: 3px 3px 6px;
   }
+  .nav-motion-rail {
+    position: absolute;
+    pointer-events: none;
+    z-index: 1;
+    bottom: 1px;
+    left: 0;
+    width: 28px;
+    height: 3px;
+    border-radius: 3px;
+    background: var(--accent);
+    box-shadow: 0 0 5px color-mix(in srgb, var(--accent) 45%, transparent);
+    transform: translateX(var(--rail-x, 0px));
+    opacity: 0;
+  }
+  .nav-motion-rail[data-ready="true"] { opacity: 1; transition: transform 190ms cubic-bezier(.2,.8,.2,1); }
+  @media (prefers-reduced-motion: reduce) { .nav-motion-rail[data-ready="true"] { transition: none; } }
   .onglet {
+    display:inline-flex; align-items:center; justify-content:center; gap:6px; min-height:30px;
     white-space: nowrap;
     flex: 0 0 auto;
     background: transparent;
     border: none;
-    color: var(--muted);
+    color: var(--studio-muted,var(--muted));
     font-family: var(--font-display);
     font-weight: 600;
     font-size: 0.85rem;
     padding: 5px 12px;
     border-radius: 7px;
     cursor: pointer;
-    transition: background-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+    transition: background-color 0.15s ease, color 0.15s ease, transform 0.15s ease;
+    position: relative;
   }
+  /* T8V: decorative hover/press is limited to fine hover-capable pointers. */
+  @media (hover: hover) and (pointer: fine) {
+    .onglet:not(.active):hover { background: color-mix(in srgb,var(--accent) 9%,transparent); color: var(--text); }
+    .onglet:active { transform: translateY(1px); }
+  }
+  .onglet[aria-current="page"] { font-weight: 700; }
+  .onglet:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
   .onglet.active {
     background: var(--accent);
-    color: var(--darkbg);
-    box-shadow: 0 2px 14px color-mix(in srgb, var(--glow) 45%, transparent);
+    color: var(--on-accent);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.25), inset 0 -1px 0 rgba(0,0,0,.13), 0 2px 8px color-mix(in srgb, var(--glow) 30%, transparent);
+  }
+
+  @media (prefers-reduced-motion: reduce) { .onglet { transition:none; } .onglet:active { transform:none; } }
+  @media (forced-colors: active) {
+    .header-sheen-clip,.brand-crystal,.nav-motion-rail { display:none; }
+    .onglet { transition:none; }
+    .onglet:active { transform:none; }
+    .window-chrome,.brand-logo,.onglets { border-color:CanvasText; box-shadow:none; }
+    .onglet.active { background:Highlight; color:HighlightText; outline:1px solid Highlight; box-shadow:none; forced-color-adjust:none; }
+    .onglet:focus-visible { outline:2px solid Highlight; outline-offset:-2px; }
+    .onglet.active:focus-visible { outline-color:HighlightText; }
   }
 
   .lien-biblio {
@@ -1272,16 +1608,24 @@
 
   .stage {
     display: grid;
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     gap: var(--space-3);
   }
 
   .rail {
+    min-width: 0;
     padding: var(--space-3);
     display: flex;
     flex-direction: column;
     gap: var(--space-2);
+    background-image: linear-gradient(155deg, var(--studio-top, var(--card)), var(--studio-bottom, var(--input)));
+    backdrop-filter: none; -webkit-backdrop-filter: none;
   }
+  .draw-rail-heading { display:flex; align-items:center; gap:10px; min-width:0; margin-bottom:4px; }
+  .draw-rail-heading > div { min-width:0; }
+  .draw-rail-icon { display:grid; place-items:center; flex:none; width:38px; height:38px; border:1px solid var(--border); border-radius:12px; color:var(--studio-ink,var(--accent)); background:linear-gradient(145deg,var(--card),var(--input)); box-shadow:inset 0 1px color-mix(in srgb,var(--text) 10%,transparent); }
+  .draw-rail-caption { margin:2px 0 0; color:var(--studio-muted,var(--muted)); font-size:.75rem; overflow-wrap:anywhere; }
+  .draw-pool-heading { display:flex; flex-wrap:wrap; align-items:baseline; justify-content:space-between; gap:4px 8px; margin-top:var(--space-2); }
 
   .chips {
     display: flex;
@@ -1290,8 +1634,11 @@
   }
 
   .chip {
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
     background: color-mix(in srgb, var(--input) 80%, transparent);
-    color: var(--muted);
+    color: var(--studio-muted, var(--muted));
     border: 1px solid var(--border);
     font-family: var(--font-display);
     font-weight: 600;
@@ -1299,53 +1646,55 @@
     letter-spacing: 0.02em;
     padding: var(--space-2) var(--space-3);
     border-radius: var(--radius-sm);
-    transition: transform 0.25s var(--spring), background-color 0.2s ease, color 0.2s ease, box-shadow 0.2s ease;
+    transition: transform 160ms ease, background-color 160ms ease, color 160ms ease, border-color 160ms ease;
   }
 
-  .chip:hover {
-    transform: translateY(-2px);
-  }
+  @media (hover:hover) and (pointer:fine) { .chip:not(:disabled):hover { transform: translateY(-1px); border-color:var(--studio-outline,var(--accent)); } }
+  .chip:focus-visible { outline:2px solid var(--studio-outline,var(--accent)); outline-offset:2px; }
+  .chip:disabled { cursor:default; }
 
   .chip.active {
     background: var(--accent);
-    color: var(--darkbg);
+    color: var(--on-accent);
     border-color: var(--accent);
     box-shadow: 0 4px 18px color-mix(in srgb, var(--accent) 45%, transparent);
   }
 
-  .pool-label {
-    margin-top: var(--space-2);
-  }
+  .pool-label { margin:0; }
 
   .pool-bar {
-    height: 6px;
-    background: var(--input);
-    border-radius: 3px;
+    height: 9px;
+    background: var(--studio-bottom, var(--input));
+    border: 1px solid var(--border);
+    border-radius: 999px;
     overflow: hidden;
   }
 
   .pool-fill {
     height: 100%;
     background: linear-gradient(90deg, var(--accent), var(--success));
-    transition: width 0.5s var(--spring);
+    border-radius: 999px;
+    transition: width 350ms ease-out;
   }
 
   .pool-count {
-    color: var(--muted);
+    color: var(--studio-muted,var(--muted));
     font-size: 0.85rem;
     margin: 0;
   }
 
   .reveal {
+    min-width: 0;
     padding: var(--space-4);
-    min-height: 170px;
+    min-height: 190px;
     /* Halo radial discret derrière le résultat : donne de la profondeur
        sans masquer le canvas d'effets qui se superpose. */
     background-image: radial-gradient(
       ellipse at 50% 40%,
       color-mix(in srgb, var(--accent) 9%, transparent),
       transparent 65%
-    );
+    ), linear-gradient(155deg, var(--studio-top,var(--card)), var(--studio-bottom,var(--input)));
+    backdrop-filter: none; -webkit-backdrop-filter: none;
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -1356,17 +1705,34 @@
     overflow: hidden;
   }
 
-  .reveal.flash {
-    box-shadow: 0 0 50px 6px color-mix(in srgb, var(--glow) 55%, transparent);
+  .reveal-sheen {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    border-radius: inherit;
+    opacity: 0;
+    background: radial-gradient(ellipse at 50% 35%, color-mix(in srgb, var(--accent) 23%, transparent), transparent 68%);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 65%, transparent);
   }
+  .reveal.flash .reveal-sheen { animation: reveal-satin 760ms cubic-bezier(.2,.8,.2,1) both; }
+  @keyframes reveal-satin {
+    0% { opacity: 0; transform: scale(.96); }
+    28% { opacity: 1; }
+    100% { opacity: 0; transform: scale(1); }
+  }
+  @media (prefers-reduced-motion: reduce) { .reveal.flash .reveal-sheen { animation: none; } }
 
   .burst {
     position: absolute;
     inset: 0;
+    width: 100%;
+    height: 100%;
     pointer-events: none;
   }
 
   .anim-container {
+    min-width: 0;
+    max-width: 100%;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -1386,11 +1752,38 @@
     line-height: 0;
     margin-bottom: 10px;
     border-radius: var(--radius-sm);
-    transition: transform 0.2s var(--spring);
+    transition: box-shadow 180ms ease-out;
   }
   .cover-resultat:hover {
-    transform: scale(1.04);
+    box-shadow: 0 0 0 2px var(--studio-outline, var(--accent));
   }
+  .cover-resultat:focus-visible {
+    outline: 2px solid var(--studio-outline, var(--accent));
+    outline-offset: 4px;
+  }
+  .reveal-label {
+    position: relative;
+    display:inline-flex; align-items:center; justify-content:center; gap:6px;
+    color: var(--studio-ink, var(--text));
+    background: linear-gradient(155deg,var(--studio-top,var(--card)),color-mix(in srgb,var(--card) 90%,var(--accent)));
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    padding: 4px 12px;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+  .result-seal { width:20px; height:20px; flex:none; }
+  .draw-wait-emblem { width:72px; height:72px; display:grid; place-items:center; position:relative; color:var(--studio-ink,var(--accent)); }
+  .draw-wait-emblem > svg { position:absolute; inset:0; width:100%; height:100%; }
+  .draw-wait-emblem > span { display:grid; place-items:center; width:44px; height:44px; border-radius:14px; border:1px solid var(--border); background:linear-gradient(145deg,var(--studio-top,var(--card)),var(--studio-bottom,var(--input))); box-shadow:inset 0 1px color-mix(in srgb,var(--text) 12%,transparent),0 4px 10px color-mix(in srgb,var(--accent) 12%,transparent); }
+  .draw-details { display:inline-flex; align-items:center; justify-content:center; gap:4px; max-width:100%; padding:6px 10px; min-height:34px; border:1px solid var(--border); border-radius:var(--radius-sm); background:var(--studio-bottom,var(--input)); color:var(--studio-ink,var(--text)); font:inherit; font-size:.8rem; cursor:pointer; overflow-wrap:anywhere; }
+  .draw-details:hover { border-color:var(--studio-outline,var(--accent)); }
+  .draw-details:focus-visible { outline:2px solid var(--studio-outline,var(--accent)); outline-offset:2px; }
+  .draw-details > svg { width:16px; height:16px; flex:none; transition:transform 150ms ease; }
+  @media (hover:hover) and (pointer:fine) { .draw-details:hover > svg { transform:translateX(2px); } }
+  .draw-availability { display:flex; flex-wrap:wrap; justify-content:center; align-items:center; gap:6px 10px; margin:0; color:var(--studio-muted,var(--muted)); text-align:center; font-size:.8rem; overflow-wrap:anywhere; }
+  @media (prefers-reduced-motion: reduce) { .draw-details > svg { transition:none; transform:none; } .chip:not(:disabled):hover { transform:none; } }
+  @media (forced-colors: active) { .draw-wait-emblem,.draw-rail-icon,.draw-details { color:CanvasText; } .draw-details,.draw-rail-icon { border-color:CanvasText; } .chip.active { forced-color-adjust:none; background:Highlight; color:HighlightText; border-color:Highlight; } }
   /* Relief sur le CONTENEUR : la bordure ne doit pas rétrécir/masquer l'image. */
   .cover-resultat :global(.gamedraw-cover-image) {
     object-fit: contain; /* contrat partagé : jamais de recadrage */
@@ -1409,53 +1802,63 @@
     line-height: 1.15;
     max-width: 100%;
     overflow-wrap: break-word;
-    /* Dégradé plus large que le texte + animation lente : la couleur
-       "coule" doucement à travers le titre au lieu d'être figée. */
-    background: linear-gradient(115deg, var(--text) 10%, var(--accent) 45%, var(--text) 85%);
-    background-size: 220% auto;
-    -webkit-background-clip: text;
-    background-clip: text;
-    color: transparent;
-    animation: flux-titre 6s ease-in-out infinite;
+    position: relative;
+    color: var(--studio-text, var(--text));
+    overflow-wrap: anywhere;
   }
-  @keyframes flux-titre {
-    0%, 100% { background-position: 0% center; }
-    50% { background-position: 100% center; }
+  /* A finite highlight below the title, never on the glyphs or cover. */
+  .nom-jeu::after {
+    content: "";
+    position: absolute;
+    inset: auto 8% -4px;
+    height: 2px;
+    border-radius: 99px;
+    background: linear-gradient(90deg, transparent, var(--accent), transparent);
+    transform: scaleX(.3);
+    opacity: 0;
+    pointer-events: none;
   }
-  /* Respecte le réglage système « animations réduites » — un dégradé qui
-     bouge en permanence peut gêner (vestibulaire, TDAH, migraines). */
+  .reveal.flash .nom-jeu::after { animation: reveal-title-line 760ms ease-out both; }
+  @keyframes reveal-title-line {
+    0% { opacity: 0; transform: scaleX(.3); }
+    35% { opacity: .9; transform: scaleX(1); }
+    100% { opacity: 0; transform: scaleX(1); }
+  }
   @media (prefers-reduced-motion: reduce) {
-    .nom-jeu { animation: none; }
+    .reveal.flash .nom-jeu::after { animation: none; }
+    .cover-resultat { transition: none; }
+  }
+  @media (forced-colors: active) {
+    .reveal-label { color: CanvasText; background: Canvas; border-color: CanvasText; }
+    .nom-jeu { color: CanvasText; }
+    .reveal-sheen, .nom-jeu::after { display: none; }
   }
 
   .countdown {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    font-size: 0.95rem;
-    color: var(--accent);
-    margin: 4px 0 0;
+    display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 8px;
+    min-width: 0; max-width: 100%; padding: 7px 14px; margin: 8px 0 0;
+    border: 1px solid var(--border); border-radius: 999px;
+    background: linear-gradient(160deg, var(--studio-top, var(--card)), var(--studio-bottom, var(--input)));
+    color: var(--studio-text, var(--text)); font-size: clamp(.85rem, 2.4vw, 1.15rem);
+    font-weight: 700; font-variant-numeric: tabular-nums; overflow-wrap: anywhere;
+    box-shadow: inset 0 1px color-mix(in srgb, var(--text) 9%, transparent);
   }
-  .countdown.attention {
-    color: var(--warning);
-  }
-  .countdown.urgent {
-    color: var(--danger);
-    animation: pulse-countdown 0.9s ease-in-out infinite;
-  }
-  .countdown.termine {
-    color: var(--muted);
-  }
-  @keyframes pulse-countdown {
-    0%, 100% { opacity: 1; }
-    50% { opacity: 0.45; }
-  }
+  .countdown :global(svg) { flex: none; color: var(--studio-ink, var(--accent)); }
+  .chrono-phase { font-family: var(--font-body); font-size:.68rem; padding:2px 6px; border:1px solid var(--danger); border-radius:999px; color:var(--studio-danger-ink,var(--text)); }
+  .countdown.attention { border-color: var(--warning); }
+  .countdown.urgent { border-color: var(--danger); animation: chrono-arrival 600ms ease-out 2; }
+  .countdown.termine { color: var(--studio-muted, var(--muted)); }
+  .countdown.attention :global(svg) { color: var(--warning); }
+  .countdown.urgent :global(svg) { color: var(--danger); }
+  @keyframes chrono-arrival { 50% { transform: scale(1.025); } }
 
   /* Barre de progression du chrono — le temps restant devient lisible d'un
      coup d'oeil. Change de couleur avec la phase, comme le texte. */
   /* Tirage multiple — les jeux sortis en plus du résultat principal. */
   .autres-tires {
     margin-top: 8px;
+    min-width: 0;
+    max-width: 100%;
   }
   .liste-autres {
     display: flex;
@@ -1464,8 +1867,11 @@
     justify-content: center;
   }
   .autre-tire {
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
     background: color-mix(in srgb, var(--input) 80%, transparent);
-    color: var(--muted);
+    color: var(--studio-muted, var(--muted));
     border: 1px solid var(--border);
     border-radius: var(--radius-sm);
     padding: 4px 10px;
@@ -1522,341 +1928,97 @@
     border-top: 1px solid color-mix(in srgb, var(--border) 40%, transparent);
   }
 
-  .zone-filtres {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    align-items: center;
-  }
-  .btn-filtres {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    background: transparent;
-    color: var(--muted);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-sm);
-    padding: 5px 12px;
-    font-family: var(--font-body);
-    font-size: 0.8rem;
-    cursor: pointer;
-    transition: color 0.15s ease, border-color 0.15s ease;
-  }
-  .btn-filtres:hover {
-    color: var(--text);
-  }
-  .btn-filtres.actif {
-    color: var(--accent);
-    border-color: var(--accent);
-  }
-  .panneau-filtres {
-    width: 100%;
-    max-width: 480px;
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    padding: var(--space-3);
-    border-radius: var(--radius);
-    border: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
-    background: linear-gradient(160deg, color-mix(in srgb, var(--card) 85%, transparent), color-mix(in srgb, var(--card) 55%, transparent));
-  }
-  .aide-filtres {
-    color: var(--muted);
-    font-size: 0.75rem;
-    margin: 0;
-  }
-  .ligne-filtre {
-    display: flex;
-    align-items: center;
-    gap: 7px;
-    color: var(--text);
-    font-size: 0.82rem;
-    cursor: pointer;
-  }
-  .chips-filtre {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 4px;
-  }
-  .chip-filtre {
-    background: color-mix(in srgb, var(--input) 80%, transparent);
-    color: var(--muted);
-    border: 1px solid var(--border);
-    border-radius: 999px;
-    padding: 3px 10px;
-    font-family: var(--font-body);
-    font-size: 0.75rem;
-    cursor: pointer;
-    transition: color 0.15s ease, border-color 0.15s ease, background-color 0.15s ease;
-  }
-  .chip-filtre.active {
-    background: color-mix(in srgb, var(--accent) 20%, transparent);
-    color: var(--text);
-    border-color: var(--accent);
-  }
-  .pied-filtres {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-    margin-top: 2px;
-  }
-  .compte-filtre {
-    color: var(--muted);
-    font-size: 0.75rem;
-  }
-  .btn-reset-filtres {
-    background: transparent;
-    border: none;
-    color: var(--danger);
-    font-family: var(--font-body);
-    font-size: 0.75rem;
-    cursor: pointer;
-    padding: 2px 4px;
-  }
+  /* T8G — crystal filter controls: solid satin, visible selection, no idle motion. */
+  .zone-filtres { display:flex; flex-direction:column; gap:9px; align-items:center; min-width:0; }
+  .btn-filtres { display:flex; align-items:center; justify-content:center; flex-wrap:wrap; gap:8px; max-width:100%; min-height:40px; padding:6px 12px; color:var(--studio-text,var(--text)); background:linear-gradient(155deg,var(--studio-top,var(--card)),var(--studio-bottom,var(--input))); border:1px solid var(--border); border-radius:12px; font-size:.82rem; box-shadow:inset 0 1px color-mix(in srgb,var(--text) 12%,transparent),0 3px 8px var(--studio-shadow); transition:border-color 140ms ease; }
+  .filter-trigger-icon { display:grid; place-items:center; color:var(--studio-ink,var(--accent)); }
+  .filter-active-label { display:inline-flex; align-items:center; gap:3px; font-size:.72rem; color:var(--studio-text,var(--text)); border:1px solid var(--studio-outline,var(--accent)); border-radius:999px; padding:2px 6px; }
+  .btn-filtres :global(.filter-chevron) { flex:none; transition:transform 160ms var(--ui-ease); }
+  .btn-filtres[aria-expanded="true"] :global(.filter-chevron) { transform:rotate(180deg); }
+  .btn-filtres:hover,.btn-filtres.actif,.btn-filtres[aria-expanded="true"] { border-color:var(--studio-outline,var(--accent)); }
+  .panneau-filtres { width:100%; max-width:480px; min-width:0; display:flex; flex-direction:column; gap:10px; padding:12px; border-radius:var(--radius); border:1px solid var(--border); background:linear-gradient(155deg,var(--studio-top,var(--card)),var(--studio-bottom,var(--card))); box-shadow:inset 0 1px color-mix(in srgb,var(--text) 10%,transparent),0 5px 15px var(--studio-shadow); }
+  .filter-heading { display:flex; align-items:center; gap:10px; padding:8px; min-width:0; background:var(--input); border:1px solid var(--border); border-radius:11px; }
+  .filter-emblem { width:44px; height:44px; flex:none; display:grid; place-items:center; position:relative; border:1px solid var(--studio-outline,var(--accent)); border-radius:12px; color:var(--studio-ink,var(--accent)); background:var(--studio-top,var(--card)); }
+  .filter-orbit { position:absolute; inset:0; width:100%; height:100%; transition:transform 240ms var(--ui-ease); }
+  @media (hover:hover) and (pointer:fine) { .filter-heading:hover .filter-orbit { transform:rotate(25deg); } }
+  .filter-heading-copy { min-width:0; overflow-wrap:anywhere; color:var(--studio-text,var(--text)); }
+  .filter-heading-copy .eyebrow { color:var(--studio-muted,var(--muted)); }
+  .filter-heading-copy strong { font-family:var(--font-display); font-size:1.04rem; }
+  .aide-filtres { color:var(--studio-muted,var(--muted)); font-size:.76rem; margin:0; overflow-wrap:anywhere; }
+  .ligne-filtre { display:flex; align-items:center; gap:9px; min-height:38px; padding:6px 9px; border:1px solid var(--border); border-radius:9px; background:var(--input); color:var(--studio-text,var(--text)); font-size:.82rem; cursor:pointer; overflow-wrap:anywhere; }
+  .ligne-filtre input { flex:none; margin:0; width:16px; height:16px; accent-color:var(--accent); }
+  .ligne-filtre:focus-within { border-color:var(--studio-outline,var(--accent)); }
+  .chips-filtre { display:flex; flex-wrap:wrap; gap:6px; min-width:0; }
+  .chip-filtre { display:inline-flex; align-items:center; gap:5px; max-width:100%; min-width:0; min-height:32px; padding:5px 10px; background:var(--input); color:var(--studio-muted,var(--muted)); border:1px solid var(--border); border-radius:9px; font-size:.77rem; transition:border-color 140ms ease; }
+  .chip-filtre span { min-width:0; overflow-wrap:anywhere; text-align:left; }
+  .chip-filtre :global(svg) { flex:none; }
+  .chip-filtre:hover { border-color:var(--studio-outline,var(--accent)); }
+  .chip-filtre.active { background:var(--studio-top,var(--card)); color:var(--studio-text,var(--text)); border-color:var(--studio-outline,var(--accent)); box-shadow:inset 0 -2px var(--studio-outline,var(--accent)); }
+  .pied-filtres { display:flex; align-items:center; flex-wrap:wrap; justify-content:space-between; gap:8px; padding:8px; background:var(--input); border:1px solid var(--border); border-radius:10px; }
+  .compte-filtre { display:flex; align-items:center; gap:7px; color:var(--studio-muted,var(--muted)); font-size:.76rem; min-width:0; overflow-wrap:anywhere; }
+  .compte-filtre strong { font-size:1.1rem; color:var(--studio-ink,var(--accent)); }
+  .btn-reset-filtres { background:var(--studio-top,var(--card)); border:1px solid var(--border); border-radius:8px; color:var(--studio-danger-ink,var(--danger)); font-size:.76rem; min-height:32px; padding:5px 9px; }
+  .btn-reset-filtres:hover { border-color:var(--studio-danger-ink,var(--danger)); }
+  @media (prefers-reduced-motion:reduce),(forced-colors:active) { .btn-filtres,.chip-filtre,.filter-orbit,.btn-filtres :global(.filter-chevron) { transition:none; } .filter-heading:hover .filter-orbit { transform:none; } }
+  @media (forced-colors:active) { .panneau-filtres,.filter-heading,.filter-emblem,.ligne-filtre,.pied-filtres,.btn-filtres,.btn-reset-filtres,.chip-filtre { border-color:ButtonText; box-shadow:none; } .chip-filtre.active,.btn-filtres.actif { border-color:Highlight; } .chip-filtre.active { forced-color-adjust:none; background:Highlight; color:HighlightText; } .filter-active-label { border-color:Highlight; } }
 
-  /* --- Styles de chrono (v28) --------------------------------------------
-     Tous partagent la même largeur que la barre d'origine pour que changer
-     de style ne déplace pas le reste de la mise en page. */
-
-  /* Arc-en-ciel : dégradé fixe, l'identité du style est justement de ne pas
-     suivre les couleurs de phase. */
-  .barre-chrono.arc-en-ciel .remplissage-chrono,
-  .barre-chrono.arc-en-ciel.attention .remplissage-chrono,
-  .barre-chrono.arc-en-ciel.urgent .remplissage-chrono {
-    background: linear-gradient(90deg, #FF3B5C, #FF9F1C, #FFE066, #4ECDC4, #4D96FF, #9B5DE5);
+  /* Chronomètre : une seule définition par piste, effet fini et chiffres stables. */
+  .barre-chrono, .chrono-segments, .chrono-bombe {
+    width: 100%; max-width: 240px; margin: 8px auto 0; min-width: 0;
   }
-
-  /* Défilant : rayures animées — le mouvement traduit "ça tourne encore". */
+  .barre-chrono, .meche-piste {
+    height: 9px; border: 1px solid var(--border); border-radius: 999px;
+    background: var(--studio-bottom, var(--input));
+    box-shadow: inset 0 1px 3px color-mix(in srgb, var(--darkbg) 45%, transparent);
+  }
+  .barre-chrono { overflow: hidden; }
+  .remplissage-chrono, .meche-restante {
+    height: 100%; border-radius: 999px;
+    background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 78%, white), var(--accent));
+    transition: width 350ms linear;
+  }
+  .barre-chrono.attention .remplissage-chrono { background: var(--warning); }
+  .barre-chrono.urgent { border-color: var(--danger); }
+  .barre-chrono.urgent .remplissage-chrono { background: var(--danger); }
+  .barre-chrono.arc-en-ciel .remplissage-chrono { background: linear-gradient(90deg, #FF3B5C, #FF9F1C, #FFE066, #4ECDC4, #4D96FF, #9B5DE5); }
   .barre-chrono.defilant .remplissage-chrono {
-    background-image: repeating-linear-gradient(
-      -45deg,
-      color-mix(in srgb, var(--accent) 100%, transparent) 0 8px,
-      color-mix(in srgb, var(--accent) 55%, transparent) 8px 16px
-    );
-    background-size: 22px 100%;
-    animation: defilement-chrono 0.7s linear infinite;
+    background-image: repeating-linear-gradient(-45deg, transparent 0 7px, #ffffff35 7px 14px);
+    background-color: var(--accent); background-size: 20px 100%;
+    animation: defilement-chrono 700ms linear 3;
   }
-  @keyframes defilement-chrono {
-    to { background-position: 22px 0; }
+  .barre-chrono.defilant.attention .remplissage-chrono { background-color: var(--warning); }
+  .barre-chrono.defilant.urgent .remplissage-chrono { background-color: var(--danger); }
+  @keyframes defilement-chrono { to { background-position: 20px 0; } }
+  .barre-chrono.termine .remplissage-chrono { animation: none; transition: none; }
+  .chrono-bombe { display: flex; align-items: center; gap: 9px; }
+  .meche-piste { position: relative; flex: 1; height: 7px; }
+  .meche-restante { background: linear-gradient(90deg, #a77740, #f1b85e); }
+  .chrono-bombe.urgent .meche-restante { background: linear-gradient(90deg, #a77740, #ff7043); }
+  .etincelle-meche { position: absolute; top: 50%; width: 9px; height: 9px; border-radius: 50%; background: #ffe4a0; border: 1px solid #e29b45; box-shadow: 0 0 7px #f0ad55; transform: translate(-50%, -50%); transition: left 350ms linear; pointer-events: none; }
+  .icone-bombe, .icone-sablier { width: 30px; height: 30px; flex: none; color: var(--studio-ink, var(--accent)); }
+  .chrono-bombe.urgent .icone-bombe, .chrono-sablier.urgent .icone-sablier { color: var(--danger); }
+  .chrono-bombe.termine .icone-bombe { animation: chrono-arrival 450ms ease-out 1; }
+  .chrono-sablier { display: flex; align-items: center; justify-content: center; gap: 9px; margin: 8px auto 0; }
+  .verre-sablier { position: relative; width: 48px; height: 28px; border: 1px solid var(--border); border-radius: 5px; background: var(--studio-bottom, var(--input)); display: flex; align-items: flex-end; overflow: hidden; }
+  .sable { width: 100%; background: linear-gradient(180deg, #ffd58a, #c48b37); transition: height 350ms linear; }
+  .verre-sablier::after { content: ""; position: absolute; inset: 3px; border: 1px solid color-mix(in srgb, var(--text) 12%, transparent); border-radius: 3px; pointer-events: none; }
+  .chrono-sablier.termine .verre-sablier::after { animation: none; opacity: 0; }
+  .chrono-segments { display: flex; gap: 3px; }
+  .segment { flex: 1; min-width: 0; height: 10px; border-radius: 3px; border: 1px solid var(--border); background: linear-gradient(90deg, var(--accent) var(--segment-fill), var(--studio-bottom, var(--input)) var(--segment-fill)); }
+  .segment.eteint { background: var(--studio-bottom, var(--input)); }
+  .chrono-segments.urgent .segment:not(.eteint) { background: linear-gradient(90deg, var(--danger) var(--segment-fill), var(--studio-bottom, var(--input)) var(--segment-fill)); }
+  @media (prefers-reduced-motion: reduce) {
+    :global(.spin), .chip, .pool-fill, .countdown.urgent, .chrono-bombe.termine .icone-bombe,
+    .barre-chrono .remplissage-chrono, .barre-chrono.defilant .remplissage-chrono,
+    .meche-restante, .etincelle-meche, .sable { animation: none; transition: none; }
   }
-
-  /* Bombe : mèche qui se consume de droite à gauche. */
-  .chrono-bombe {
-    display: flex;
-    align-items: center;
-    gap: 7px;
-    width: min(220px, 70%);
-    margin: 8px auto 0;
-  }
-  .meche-piste {
-    position: relative;
-    flex: 1;
-    height: 4px;
-    border-radius: 999px;
-    background: color-mix(in srgb, var(--input) 90%, transparent);
-  }
-  .meche-restante {
-    height: 100%;
-    border-radius: 999px;
-    background: linear-gradient(90deg, #8a5a2b, #d89a4a);
-    transition: width 1s linear;
-  }
-  /* Mèche incandescente quand ça devient urgent — le danger se lit sur la
-     mèche elle-même, pas seulement sur l'icône. */
-  .chrono-bombe.urgent .meche-restante {
-    background: linear-gradient(90deg, #8a5a2b, #ff9a3c, #ff4d2d);
-    box-shadow: 0 0 10px rgba(255, 120, 40, 0.75);
-  }
-  .chrono-bombe.urgent .etincelle-meche {
-    animation: etincelle-vive 0.3s ease-in-out infinite;
-  }
-  @keyframes etincelle-vive {
-    0%, 100% { transform: translate(-50%, -50%) scale(1); }
-    50% { transform: translate(-50%, -50%) scale(1.45); }
-  }
-  .etincelle-meche {
-    position: absolute;
-    top: 50%;
-    transform: translate(-50%, -50%);
-    font-size: 0.7rem;
-    transition: left 1s linear;
-    pointer-events: none;
-  }
-  .icone-bombe {
-    font-size: 1.1rem;
-    line-height: 1;
-    flex-shrink: 0;
-  }
-  .chrono-bombe.urgent .icone-bombe {
-    animation: tremble-bombe 0.25s ease-in-out infinite;
-  }
-  .chrono-bombe.termine .icone-bombe {
-    animation: explosion-bombe 0.6s ease-out;
-    font-size: 1.5rem;
-  }
-  @keyframes tremble-bombe {
-    0%, 100% { transform: translate(0, 0) rotate(0deg); }
-    25% { transform: translate(-1px, 1px) rotate(-6deg); }
-    75% { transform: translate(1px, -1px) rotate(6deg); }
-  }
-  @keyframes explosion-bombe {
-    0% { transform: scale(0.6); }
-    45% { transform: scale(1.5); }
-    100% { transform: scale(1); }
-  }
-
-  /* Sablier : le sable descend dans le verre. */
-  .chrono-sablier {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 8px;
-    margin: 8px auto 0;
-  }
-  .verre-sablier {
-    position: relative;
-    width: 22px;
-    height: 46px;
-    border: 1px solid color-mix(in srgb, var(--border) 90%, transparent);
-    border-radius: 4px;
-    background: color-mix(in srgb, var(--input) 70%, transparent);
-    display: flex;
-    align-items: flex-end;
-    overflow: hidden;
-  }
-  .sable {
-    width: 100%;
-    background: linear-gradient(180deg, var(--warning), color-mix(in srgb, var(--warning) 60%, var(--danger)));
-    transition: height 1s linear;
-  }
-  .icone-sablier {
-    font-size: 1.1rem;
-  }
-  /* Filet de sable au centre du verre : sans lui, le sablier a l'air figé
-     entre deux mises à jour de hauteur (une par seconde). */
-  .verre-sablier::after {
-    content: "";
-    position: absolute;
-    left: 50%;
-    top: 30%;
-    width: 2px;
-    height: 40%;
-    transform: translateX(-50%);
-    background: linear-gradient(180deg, transparent, var(--warning), transparent);
-    opacity: 0.7;
-    animation: filet-sable 0.8s linear infinite;
-  }
-  @keyframes filet-sable {
-    0% { opacity: 0.15; }
-    50% { opacity: 0.8; }
-    100% { opacity: 0.15; }
-  }
-  .chrono-sablier.urgent .icone-sablier {
-    animation: pulse-countdown 0.9s ease-in-out infinite;
-  }
-
-  /* Segments : blocs qui s'éteignent un par un, façon jauge d'énergie. */
-  .chrono-segments {
-    display: flex;
-    gap: 2px;
-    width: min(220px, 70%);
-    margin: 8px auto 0;
-  }
-  .segment {
-    flex: 1;
-    height: 8px;
-    border-radius: 2px;
-    background: var(--accent);
-    box-shadow: 0 0 6px color-mix(in srgb, var(--accent) 45%, transparent);
-    /* Décalage de transition : les segments s'éteignent avec un léger retard
-       les uns sur les autres, ce qui se lit comme une vague. */
-    transition: background-color 0.45s ease, opacity 0.45s ease, box-shadow 0.45s ease;
-  }
-  .segment.eteint {
-    background: color-mix(in srgb, var(--input) 90%, transparent);
-    opacity: 0.5;
-  }
-  .chrono-segments.urgent .segment:not(.eteint) {
-    background: var(--danger);
-    animation: pulse-countdown 0.9s ease-in-out infinite;
-  }
-
-  .barre-chrono {
-    width: min(220px, 70%);
-    height: 4px;
-    border-radius: 999px;
-    background: color-mix(in srgb, var(--input) 90%, transparent);
-    overflow: hidden;
-    margin: 6px auto 0;
-  }
-  .remplissage-chrono {
-    height: 100%;
-    background: var(--accent);
-    border-radius: 999px;
-    /* Lueur discrète : donne du relief sans distraire pendant une session. */
-    box-shadow: 0 0 8px color-mix(in srgb, var(--accent) 55%, transparent);
-    /* linear, pas d'easing : le temps s'écoule à vitesse constante, une
-       accélération/décélération donnerait une fausse impression. */
-    transition: width 1s linear, background-color 0.4s ease;
-  }
-  .barre-chrono.attention .remplissage-chrono {
-    background: var(--warning);
-  }
-  .barre-chrono.urgent .remplissage-chrono {
-    background: var(--danger);
-    box-shadow: 0 0 12px color-mix(in srgb, var(--danger) 70%, transparent);
-    animation: pulse-countdown 0.9s ease-in-out infinite;
-  }
-  /* La piste elle-même respire en phase urgente : le mouvement attire l'oeil
-     même en vision périphérique, quand on est concentré sur le jeu. */
-  .barre-chrono.urgent {
-    animation: respire-piste 0.9s ease-in-out infinite;
-  }
-  @keyframes respire-piste {
-    0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--danger) 40%, transparent); }
-    50% { box-shadow: 0 0 0 3px transparent; }
-  }
-  .barre-chrono.termine .remplissage-chrono {
-    background: var(--muted);
-  }
-
-  /* Barre de progression du chrono — même code couleur que le texte, pour
-     que l'urgence se lise d'un coup d'œil sans déchiffrer les chiffres. */
-  .barre-chrono {
-    width: 100%;
-    max-width: 240px;
-    height: 4px;
-    border-radius: 2px;
-    background: color-mix(in srgb, var(--muted) 25%, transparent);
-    overflow: hidden;
-    margin: 6px auto 0;
-  }
-  .remplissage-chrono {
-    height: 100%;
-    background: var(--accent);
-    border-radius: 2px;
-    transition: width 1s linear, background-color 0.4s ease;
-  }
-  .barre-chrono.attention .remplissage-chrono {
-    background: var(--warning);
-  }
-  .barre-chrono.urgent .remplissage-chrono {
-    background: var(--danger);
-    box-shadow: 0 0 12px color-mix(in srgb, var(--danger) 70%, transparent);
-    animation: pulse-countdown 0.9s ease-in-out infinite;
-  }
-  /* La piste elle-même respire en phase urgente : le mouvement attire l'oeil
-     même en vision périphérique, quand on est concentré sur le jeu. */
-  .barre-chrono.urgent {
-    animation: respire-piste 0.9s ease-in-out infinite;
-  }
-  @keyframes respire-piste {
-    0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--danger) 40%, transparent); }
-    50% { box-shadow: 0 0 0 3px transparent; }
-  }
-  .barre-chrono.termine {
-    opacity: 0.4;
+  @media (forced-colors: active) {
+    .countdown { color: CanvasText; background: Canvas; border-color: CanvasText; }
+    .barre-chrono .remplissage-chrono, .barre-chrono.arc-en-ciel .remplissage-chrono, .barre-chrono.defilant .remplissage-chrono, .barre-chrono.urgent .remplissage-chrono, .barre-chrono.attention .remplissage-chrono, .chrono-bombe.urgent .meche-restante, .meche-restante, .sable { forced-color-adjust: none; background: Highlight; }
+    .segment { forced-color-adjust: none; border-color: CanvasText; background: linear-gradient(90deg, Highlight var(--segment-fill), Canvas var(--segment-fill)); }
+    .segment.eteint { background: Canvas; }
+    .chrono-segments.urgent .segment:not(.eteint) { background: linear-gradient(90deg, Highlight var(--segment-fill), Canvas var(--segment-fill)); }
+    .countdown.urgent, .barre-chrono.defilant .remplissage-chrono, .chrono-bombe.termine .icone-bombe { animation: none; }
   }
 
   :global(.spin) {
@@ -1874,8 +2036,6 @@
   }
 
   .tirer {
-    background: linear-gradient(135deg, var(--accent), color-mix(in srgb, var(--accent) 70%, var(--success)));
-    color: var(--darkbg);
     font-family: var(--font-display);
     font-weight: 700;
     font-size: 1.15rem;
@@ -1886,42 +2046,6 @@
     align-items: center;
     justify-content: center;
     gap: var(--space-2);
-    box-shadow: 0 10px 30px color-mix(in srgb, var(--accent) 35%, transparent);
-    transition: transform 0.2s var(--spring), box-shadow 0.2s ease, filter 0.15s ease;
-    /* Reflet qui balaie le bouton au survol — contenu dans les limites du
-       bouton, sans déborder sur le reste de la page. */
-    position: relative;
-    overflow: hidden;
-  }
-  .tirer::after {
-    content: "";
-    position: absolute;
-    top: 0;
-    bottom: 0;
-    left: -60%;
-    width: 45%;
-    background: linear-gradient(100deg, transparent, rgba(255, 255, 255, 0.32), transparent);
-    transform: skewX(-18deg);
-    transition: left 0.55s ease;
-    pointer-events: none;
-  }
-  .tirer:hover:not(:disabled)::after {
-    left: 115%;
-  }
-  .tirer:hover:not(:disabled) {
-    box-shadow:
-      0 12px 34px color-mix(in srgb, var(--accent) 40%, transparent),
-      0 0 26px color-mix(in srgb, var(--glow) 30%, transparent);
-    transform: translateY(-1px);
-  }
-
-  .tirer:not(:disabled):hover {
-    transform: translateY(-2px);
-    box-shadow: 0 14px 36px color-mix(in srgb, var(--accent) 50%, transparent);
-  }
-
-  .tirer:not(:disabled):active {
-    transform: translateY(0) scale(0.98);
   }
 
   .etat {
@@ -1937,8 +2061,61 @@
 
   @media (min-width: 480px) {
     .stage {
-      grid-template-columns: 1fr 1.4fr;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
       align-items: stretch;
     }
   }
+
+  /* T8N — Crystal Draw & Session. Static facets; no extra timer or loop. */
+  .rail, .reveal {
+    border-color:var(--studio-outline,var(--border));
+    box-shadow:inset 0 1px color-mix(in srgb,var(--text) 13%,transparent), inset 0 -1px color-mix(in srgb,var(--text) 7%,transparent),0 4px 12px var(--studio-shadow,transparent);
+  }
+  .draw-rail-icon, .draw-wait-emblem > span, .chrono-medallion {
+    border-color:var(--studio-outline,var(--border));
+    background:linear-gradient(155deg,var(--studio-top,var(--card)),var(--studio-bottom,var(--input)));
+    box-shadow:inset 0 1px color-mix(in srgb,var(--text) 18%,transparent),0 3px 8px var(--studio-shadow,transparent);
+  }
+  .chip { display:inline-flex; align-items:center; justify-content:center; gap:5px; min-height:36px; border-color:var(--studio-outline,var(--border)); background:linear-gradient(155deg,var(--studio-top,var(--card)),var(--studio-bottom,var(--input))); }
+  .chip :global(svg) { flex:none; }
+  .chip.active { background:var(--accent); color:var(--on-accent); border-color:var(--studio-outline,var(--border)); box-shadow:inset 0 1px #ffffff35,0 3px 8px var(--studio-shadow,transparent); }
+  .chip:disabled { opacity:1; border-style:dashed; }
+  .pool-bar, .barre-chrono { height:12px; border-color:var(--studio-outline,var(--border)); box-shadow:inset 0 2px 3px var(--studio-shadow,transparent); }
+  .pool-fill { box-shadow:inset 0 1px #ffffff55; }
+  .reveal::before { content:""; position:absolute; inset:5px; border:1px solid color-mix(in srgb,var(--studio-outline,var(--border)) 32%,transparent); border-radius:calc(var(--radius) - 4px); pointer-events:none; }
+  .reveal-label { background:linear-gradient(155deg,var(--studio-top,var(--card)),var(--studio-bottom,var(--input))); border-color:var(--studio-outline,var(--border)); box-shadow:inset 0 1px color-mix(in srgb,var(--text) 12%,transparent); }
+  .draw-wait-orbit { transition:transform 240ms ease-out; }
+  @media (hover:hover) and (pointer:fine) { .draw-wait-emblem:hover .draw-wait-orbit { transform:rotate(12deg); } }
+  .draw-details, .autre-tire { background:linear-gradient(155deg,var(--studio-top,var(--card)),var(--studio-bottom,var(--input))); color:var(--studio-text,var(--text)); border-color:var(--studio-outline,var(--border)); min-height:34px; box-shadow:inset 0 1px color-mix(in srgb,var(--text) 9%,transparent); }
+  .draw-details:focus-visible, .autre-tire:focus-visible, .lien-biblio:focus-visible { outline:2px solid var(--studio-outline,var(--accent)); outline-offset:2px; }
+  .cover-resultat { max-width:100%; }
+  .countdown { border-color:var(--studio-outline,var(--border)); border-radius:14px; padding:6px 12px; gap:8px; box-shadow:inset 0 1px color-mix(in srgb,var(--text) 14%,transparent),0 3px 9px var(--studio-shadow,transparent); }
+  .chrono-medallion { display:grid; place-items:center; flex:none; width:30px; height:30px; border:1px solid var(--studio-outline,var(--border)); border-radius:10px; }
+  .chrono-phase { overflow-wrap:anywhere; max-width:100%; }
+  .chrono-phase.attention-label { color:var(--studio-text,var(--text)); border-color:var(--warning); }
+  .countdown.attention { border-color:var(--warning); }
+  .countdown.urgent { border-color:var(--danger); }
+  .countdown.termine { border-style:dashed; }
+  .countdown.attention :global(svg), .countdown.urgent :global(svg) { color:var(--studio-ink,var(--accent)); }
+  .remplissage-chrono, .meche-restante, .sable { box-shadow:inset 0 1px #ffffff55; }
+  .meche-piste, .verre-sablier, .segment { border-color:var(--studio-outline,var(--border)); }
+  .segment { height:12px; }
+  .placeholder { color:var(--studio-muted,var(--muted)); overflow-wrap:anywhere; }
+  @media (prefers-reduced-motion:reduce),(forced-colors:active) {
+    .chip:not(:disabled):hover, .draw-details:hover > svg, .draw-wait-emblem:hover .draw-wait-orbit { transform:none; }
+    .chip,.draw-details > svg,.draw-wait-orbit,.autre-tire,.cover-resultat,.pool-fill,.remplissage-chrono,.meche-restante,.etincelle-meche,.sable { transition:none; }
+    .reveal.flash .reveal-sheen,.reveal.flash .nom-jeu::after { animation:none; }
+  }
+  @media (forced-colors:active) {
+    .rail,.reveal,.draw-rail-icon,.draw-wait-emblem > span,.chrono-medallion,.reveal-label,.draw-details,.autre-tire,.countdown,.countdown.attention,.countdown.urgent,.countdown.termine,.pool-bar,.barre-chrono,.meche-piste,.verre-sablier { background:Canvas; color:CanvasText; border-color:CanvasText; box-shadow:none; }
+    .chip:not(.active) { background:ButtonFace; color:ButtonText; border-color:ButtonText; }
+    .chip.active { forced-color-adjust:none; background:Highlight; color:HighlightText; border-color:Highlight; box-shadow:none; }
+    .chip:disabled:not(.active) { color:GrayText; border-color:GrayText; }
+    .chrono-phase,.chrono-phase.attention-label { color:CanvasText; border-color:CanvasText; }
+    .pool-fill { forced-color-adjust:none; background:Highlight; box-shadow:none; }
+    .remplissage-chrono,.meche-restante,.sable,.etincelle-meche { box-shadow:none; }
+    .reveal::before { display:none; }
+    .draw-details:focus-visible,.autre-tire:focus-visible,.lien-biblio:focus-visible,.chip:focus-visible,.cover-resultat:focus-visible { outline-color:Highlight; }
+  }
+
 </style>

@@ -1,7 +1,180 @@
 <div align="center">
+
+**1.0.8 T8V :** Finitions accessibles de la barre supérieure et des commandes natives ; [Windows QA](docs/RECETTE-WINDOWS-T8V.md). Candidat source / source candidate.
+
+**1.0.8 T8U :** Dossier de recette Windows lié aux sources et aux deux builds ; [Windows QA](docs/RECETTE-WINDOWS-T8U.md). Candidat source / source candidate.
+
+**1.0.8 T8T :** Correction du parcours de qualification isolé et vérification des preuves liées aux sources ; [Windows QA](docs/RECETTE-WINDOWS-T8T.md). Candidat source / source candidate.
+
+**1.0.8 T8S :** Dialogue natif des tags, focus et garde de plateforme ; [Windows QA](docs/RECETTE-WINDOWS-T8S.md). Candidat source / source candidate.
+
+**1.0.8 T8R :** Surfaces Crystal satinées, grille de bibliothèque et tags sans flou hérité ; [Windows QA](docs/RECETTE-WINDOWS-T8R.md). Candidat source / source candidate.
+
+**1.0.8 T8Q :** Theme Studio satiné, focus tactile corrigé et recette Motion historique rejouée ; [recette Windows](docs/RECETTE-WINDOWS-T8Q.md). Candidat source.
+
+**1.0.8 T8P :** Options Crystal Harmony, sélection SVG, icônes Windows et statuts satinés ; [recette Windows](docs/RECETTE-WINDOWS-T8P.md). Candidat source.
+
+**1.0.8 T8O :** Studio d’animations Crystal, 11 familles satinées, sélection et aperçu harmonisés ; [recette Windows](docs/RECETTE-WINDOWS-T8O.md). Candidat source.
+
+**1.0.8 T8N :** Tirage et session Crystal, médaillons et chronos satinés ; [recette Windows](docs/RECETTE-WINDOWS-T8N.md). Candidat source.
+
+**1.0.8 T8M :** Notifications et transferts satinés, halos finis, orbite SVG et contrôles accessibles ; [recette Windows](docs/RECETTE-WINDOWS-T8M.md). Candidat source.
+
+**1.0.8 T8L :** Fenêtres et atelier de jaquettes satinés, choix accessibles et champs en relief ; [recette Windows](docs/RECETTE-WINDOWS-T8L.md). Candidat source.
+
+**1.0.8 T8K :** Cadres de jeux cristallins, sélection et menus satinés ; [recette Windows](docs/RECETTE-WINDOWS-T8K.md). Candidat source.
+
+**1.0.8 T8J :** Statistiques et succès Crystal, médailles, jauges et relief ; [recette Windows](docs/RECETTE-WINDOWS-T8J.md). Candidat source.
+
+**1.0.8 T8I :** Régression intégrée, preuves de build T8I, [recette Windows](docs/RECETTE-WINDOWS-T8I.md). Candidat source ; Windows à qualifier.
+
+**1.0.8 T8H :** Finitions Crystal/Satin, interrupteurs, volume et indicateurs accessibles ; [QA](docs/TRANSITION-1.0.8-T8H.md). Windows à qualifier / pending.
+
+**1.0.8 T8G :** Boutons Glossy à relief et filtres Crystal accessibles ; [QA](docs/TRANSITION-1.0.8-T8G.md). Windows à qualifier / pending.
+
+**1.0.8 T8F :** Crystal Search, pagination satinée et transitions accessibles ; [recette](docs/TRANSITION-1.0.8-T8F.md). Windows à qualifier.
+
+**1.0.8 T8E :** Recherche Steam/RAWG satinée, ajout durable, confirmation et avertissement de jaquette ; [recette](docs/TRANSITION-1.0.8-T8E.md). Windows à qualifier.
+
+**1.0.8 T8D :** Titre de session fiable, diagnostic Windows actualisé et retour SVG satiné ; [QA](docs/TRANSITION-1.0.8-T8D.md). Windows à qualifier / pending.
+
+**1.0.8 T8C :** Sauvegarde et restauration Premium, dialogues natifs, retour d’opération et étapes de mise à jour ; [recette](docs/TRANSITION-1.0.8-T8C.md). Windows à qualifier.
+
+**1.0.8 T8B :** Imports natifs Premium, sélecteur protégé, plateforme fixée et retours de succès durables ; [recette](docs/TRANSITION-1.0.8-T8B.md). Windows à qualifier.
+
+**1.0.8 T8A :** Sélecteurs satinés, focus au redimensionnement et contraste forcé ; [recette](docs/TRANSITION-1.0.8-T8A.md). Windows à qualifier.
+
+**1.0.8 T7Z :** Filtres Backlog satinés, pulsations visibles uniquement et dates sécurisées ; [recette](docs/TRANSITION-1.0.8-T7Z.md). Windows à qualifier.
+
+**1.0.8 T7Y :** Fiches satinées, progression SVG, formulaires et suivi des sauvegardes ; [recette](docs/TRANSITION-1.0.8-T7Y.md). Windows à qualifier.
+
+**1.0.8 T7X :** Header cristallin, navigation SVG, focus au redimensionnement, commandes FR/EN ; [recette](docs/TRANSITION-1.0.8-T7X.md). Windows à qualifier.
+
+**1.0.8 T7W :** Statistiques et succès premium, médailles SVG, dialogues natifs et sauvegarde du masquage sécurisée ; [recette](docs/TRANSITION-1.0.8-T7W.md). Windows à qualifier.
+
+**1.0.8 T7V :** écran de tirage premium, SVG, sélection et filtres sécurisés ; [recette](docs/TRANSITION-1.0.8-T7V.md). Windows à qualifier.
+
+**1.0.8 T7U :** Options premium, SVG, Motion et suivi d’enregistrement ; [recette](docs/TRANSITION-1.0.8-T7U.md). Windows à qualifier.
+
+**1.0.8 T7T :** dialogues satinés, SVG, menus et actualisation Windows ; [recette](docs/TRANSITION-1.0.8-T7T.md). Windows à qualifier.
+
+**1.0.8 T7S :** routage SVG, effets finis et diagnostic des autorisations Windows ; [recette](docs/TRANSITION-1.0.8-T7S.md). Windows à qualifier.
+
+**1.0.8 T7R :** cartes de jeux satinées, jaquettes intégrales, reflets finis et statuts lisibles ; [recette](docs/TRANSITION-1.0.8-T7R.md). Windows à qualifier.
+
+**1.0.8 T7Q :** chronomètres et studio d’animation satinés, segments précis et effets finis ; [recette](docs/TRANSITION-1.0.8-T7Q.md). Windows à qualifier.
+
+**1.0.8 T7P :** Theme Studio enrichi, palettes et reflet animé fini ; [recette](docs/TRANSITION-1.0.8-T7P.md). Windows à qualifier.
+
+**1.0.8 T7O :** transitions interruptibles, commandes communes satinées et état de fenêtre coalescé ; [recette](docs/TRANSITION-1.0.8-T7O.md). Windows à qualifier.
+
+**1.0.8 T7N :** Recherche globale satinée, navigation asynchrone sécurisée et listes sans flou ; [recette](docs/TRANSITION-1.0.8-T7N.md). Windows à qualifier.
+
+**1.0.8 T7M :** notifications prioritaires, pause de lecture, compteurs de canaux et actualisation Windows ; [recette](docs/TRANSITION-1.0.8-T7M.md). Windows à qualifier.
+
+**1.0.8 T7L :** Centre de notifications multicanal, six réglages, modes rapides et polish premium ; [recette](docs/TRANSITION-1.0.8-T7L.md). Windows à qualifier.
+
+**1.0.8 T7K :** notifications Windows natives, test dans les Options, identité portable opt-in et polish ; [recette](docs/TRANSITION-1.0.8-T7K.md). Windows à qualifier.
+
+**Correctif 1.0.8 T7J :** séparation Vitest et tests Node, code 41 ; [recette](docs/TRANSITION-1.0.8-T7J.md). Relancer les tests puis validation et compilation.
+
+**Correctif 1.0.8 T7I :** jonctions Windows T6K et chemins natifs ; [recette](docs/TRANSITION-1.0.8-T7I.md). Relancer sync, validation, compilation.
+
+**Correctif 1.0.8 T7H :** synchronisation DEV-HUB code 28, chemins temporaires canoniques ; [recette](docs/TRANSITION-1.0.8-T7H.md). Relancer sync, validation puis compilation.
+
+**Correctif 1.0.8 T7G :** Options, protection des demandes de données et finition graphique ; [recette](docs/TRANSITION-1.0.8-T7G.md). Qualification Windows nécessaire.
+
+**Correctif 1.0.8 T7F :** fiabilité des succès, finition Statistiques et refus des bundles QA dans le staging release ; [recette](docs/TRANSITION-1.0.8-T7F.md). Qualification Windows nécessaire.
+
+**Correctif 1.0.8 T7E :** vérification des six livrables locaux et protection de l’ancien portable lors de la relance ; [recette](docs/TRANSITION-1.0.8-T7E.md). Qualification Windows nécessaire.
+
+**Correctif 1.0.8 T7D :** conservation locale des trois livrables de recette avec `--retain-local` ; [recette](docs/TRANSITION-1.0.8-T7D.md). Ne pas publier les bundles de fixture.
+
+**Correctif 1.0.8 T7C :** relais natif du portable signé versionné ; [recette](docs/TRANSITION-1.0.8-T7C.md). Qualification Windows obligatoire avant release.
+
+**Correctif 1.0.8 T7B :** consentement et provenance portable ; [recette](docs/TRANSITION-1.0.8-T7B.md). Gel fonctionnel, qualification Windows restante.
+
+**Correctif 1.0.8 T7A :** cohérence du cache signé, correction des chemins longs ; [recette](docs/TRANSITION-1.0.8-T7A.md). Gel fonctionnel, qualification Windows restante.
+
+**Correctif 1.0.8 T6Z :** tirage, persistance et finition ; [recette](docs/TRANSITION-1.0.8-T6Z.md). Gel fonctionnel, qualification Windows restante.
+
+**Correctif 1.0.8 T6V :** finition de la notification et de la vue Mises à jour, pulse Backlog allégé, consentement exact ; [recette](docs/TRANSITION-1.0.8-T6V.md). Gel fonctionnel ; qualification Windows restante.
+
+**Correctif 1.0.8 T6U :** stabilisation du téléchargement existant, sans nouvelle fonctionnalité ; [recette](docs/TRANSITION-1.0.8-T6U.md). Qualification Windows restante.
+
+**Transition 1.0.8 T6T :** centre de récupération des jaquettes dans Options > Données, en lecture seule ; [recette](docs/TRANSITION-1.0.8-T6T.md). Qualification Windows restante.
+
+**Transition 1.0.8 T6S :** diagnostic jaquettes hors ligne, publication unitaire sans écrasement ; [recette et commande](docs/TRANSITION-1.0.8-T6S.md). Qualification Windows restante.
+
+**Transition 1.0.8 T6R :** fusion ZIP et commit natif exclusif, scellement si résultat incertain ; [recette](docs/TRANSITION-1.0.8-T6R.md). Qualification Windows restante.
+
+**Transition 1.0.8 T6Q :** import ZIP sécurisé, jaquettes sans écrasement et validation après sauvegarde ; [recette](docs/TRANSITION-1.0.8-T6Q.md). Qualification native restante.
+
+**Transition 1.0.8 T6P :** export bibliothèque sécurisé et migration stricte ; [recette](docs/TRANSITION-1.0.8-T6P.md). Aucun auto-install ; qualification native restante.
+
+**Transition 1.0.8 T6N :** fermeture portable fail-closed et contrôle du fichier ouvert après relance ; [recette](docs/TRANSITION-1.0.8-T6N.md). Lancement manuel uniquement, qualification Windows restante.
+
+**Transition 1.0.8 T6M :** fermeture complète protégée du portable préparé, revalidation et reçu de demande ; [recette](docs/TRANSITION-1.0.8-T6M.md). Lancement manuel, qualification Windows restante.
+
+**Transition 1.0.8 T6L :** préparation manuelle du portable signé côte à côte (qualification uniquement), sans écrasement ni lancement ; [recette](docs/TRANSITION-1.0.8-T6L.md). Windows réel restant.
+
+**Transition 1.0.8 T6K :** qualification Windows corrigée, preuves croisées et reprise renforcée ; [recette](docs/TRANSITION-1.0.8-T6K.md). Builds Windows réels encore requis.
+
+**Transition 1.0.8 T6J :** récupération de restauration et redémarrage protégés ; [recette](docs/TRANSITION-1.0.8-T6J.md). Qualification Windows restante.
+
+**Transition 1.0.8 T6I :** sauvegarde complète exclusive, vérifiée et sans écrasement ; [recette](docs/TRANSITION-1.0.8-T6I.md). Qualification Windows restante.
+
+**Transition 1.0.8 T6H :** récupération du helper QA après échec apply et recette automatisée sur deux copies ; [recette](docs/TRANSITION-1.0.8-T6H.md). Pas de remplacement actif ni auto-install.
+
+**Transition 1.0.8 T6G :** préparation des copies du portable signé pour le helper de qualification ; [recette](docs/TRANSITION-1.0.8-T6G.md). Aucun remplacement actif ni auto-install.
+
+**Transition 1.0.8 T6F :** vérification du portable signé dans le candidat isolé, sans remplacement ni exécution ; [recette](docs/TRANSITION-1.0.8-T6F.md). Installation automatique inactive.
+
+**Transition 1.0.8 T6E :** préparation locale des releases signées, sélection MSI/NSIS exacte ; [recette](docs/TRANSITION-1.0.8-T6E.md). Installation automatique inactive.
+
+**Transition 1.0.8 T6D :** réutilisation vérifiée du téléchargement, canal Stable strict ; [recette](docs/TRANSITION-1.0.8-T6D.md). Installation automatique inactive.
+
+**Transition 1.0.8 T6C :** preuves de compilation et inventaire étendu des données ; [recette](docs/TRANSITION-1.0.8-T6C.md). Installation automatique inactive.
+
+**Transition 1.0.8 T6B :** qualification Windows reproductible, correction du candidat signé et preuve de conservation des jaquettes ; [recette](docs/TRANSITION-1.0.8-T6B.md). Installation automatique inactive.
+
+
+**Transition 1.0.8 T6A :** fermeture protégée, démarrage tolérant, secours des jaquettes borné et menus contextuels satinés ; qualification Windows restante. [Recette](docs/TRANSITION-1.0.8-T6A.md).
+
+**Transition 1.0.8 T5C :** Cinematic Reveal Ultra, moteur de particules borné et fiche résultat ; qualification Windows restante. [Recette](docs/TRANSITION-1.0.8-T5C.md).
+
+**Transition 1.0.8 T5A :** menus Motion Dropdown+, contrôles satinés accessibles et sélecteurs natifs harmonisés ; qualification Windows restante. [Recette](docs/TRANSITION-1.0.8-T5A.md).
+
+**Transition 1.0.8 T4C :** bibliothèque paginée, index historique et miniatures allégées ; qualification Windows restante. [Recette](docs/TRANSITION-1.0.8-T4C.md).
+
+**Transition 1.0.8 T4B :** tirage transactionnel, journal de reprise, enregistrement confirmé et recette Windows manuelle. Installation automatique inactive ; qualification native restante. [Recette](docs/TRANSITION-1.0.8-T4B.md).
+
+**Transition 1.0.8 T4A :** Core Stability+, chrono sans polling au repos, recherche annulable, imports confirmés après sauvegarde. Windows non qualifié ; installation automatique inactive. [Recette](docs/TRANSITION-1.0.8-T4A.md).
+
+**Transition 1.0.8 T3D :** Precision Satin, recette PE Windows et workflow manuel. Installation automatique inactive ; qualification Windows restante. [Recette](docs/TRANSITION-1.0.8-T3D.md).
+
+**Transition 1.0.8 T3C :** recette portable multiprocessus isolée et Cinematic Satin, aucun auto-install actif. [Recette](docs/TRANSITION-1.0.8-T3C.md).
+
+
+
+**Transition 1.0.8 T3B :** helper Rust de qualification portable (non compilé), Casino Satin et timers annulables. Installation automatique inactive. [Recette](docs/TRANSITION-1.0.8-T3B.md).
+
+**Transition 1.0.8 T3A :** transaction portable signée sur copies, Motion Reveal+. Installation automatique inactive ; qualification Windows nécessaire. [Recette / QA](docs/TRANSITION-1.0.8-T3A.md).
+
+**Transition 1.0.8 T2C7 :** suivi partagé, contrôle du livrable et Premium Loading. Installation automatique inactive ; qualification Windows nécessaire. [Recette / QA](docs/TRANSITION-1.0.8-T2C7.md).
+
+**Transition 1.0.8 T2C6 :** journal de transmission signée et Living Header ; installation automatique inactive, qualification Windows nécessaire. [Audit et recette](docs/TRANSITION-1.0.8-T2C6.md).
+
+**Transition 1.0.8 T2C4 :** réservation de fermeture, essai sans installation, qualification signée MSI/NSIS optionnelle et reflet de thème. Installation automatique toujours inactive. [Audit et recette](docs/TRANSITION-1.0.8-T2C4.md).
+
+**Transition 1.0.8 T2C3 :** verrou natif AppData, restauration exclusive, diagnostic et notifications satinées. Fermer les anciennes instances avant essai ; installation automatique toujours inactive. [Audit et recette](docs/TRANSITION-1.0.8-T2C3.md).
+
+**Transition 1.0.8 T2C2 :** sauvegardes ordonnées et synchronisées, diagnostic ponctuel et confirmations satinées ; installation automatique toujours inactive. [Audit et recette T2C2](docs/TRANSITION-1.0.8-T2C2.md).
+
+**Transition 1.0.8 T2C1 :** signatures de release vérifiées cryptographiquement, préparation isolée de l’updater et cartes Motion satinées. Installation automatique toujours inactive. [Audit et recette](docs/TRANSITION-1.0.8-T2C1.md).
   <img src="assets/gamedraw-logo.svg" alt="GameDraw" width="150" />
 
-# 🎲 GameDraw 1.0.7
+# 🎲 GameDraw 1.0.8
 
 > **Nouveau 1.0.7 — Bibliothèque :** les listes fournies sont regroupées sous **Importer des jeux → Listes fournies**, avec aperçu et confirmation. Plus aucun ajout immédiat par « Catalogue ». **SteamGridDB sans clé :** ouvrez le site public depuis l’atelier, copiez l’adresse de l’image, prévisualisez la jaquette, puis confirmez son import. Avec clé, la galerie intégrée continue de fonctionner.
 
@@ -14,6 +187,12 @@ Créé par **Faboulous San**.
 **Langues de la documentation :** 🇫🇷 Français (ce fichier) · 🇬🇧 [English — README.en.md](README.en.md).
 </div>
 
+**Transition 1.0.8 T2B :** reflet miroir ralenti (1,4 s), migration Tauri préparée dans une copie isolée, socle actuel inchangé. [Audit et recette T2B](docs/TRANSITION-1.0.8-T2B.md).
+
+**Transition 1.0.8 T2A :** détection native MSI/NSIS, contrôle du cache de téléchargements, rail Motion et préparation des manifestes signés. Installation automatique toujours inactive ; voir [audit et recette T2A](docs/TRANSITION-1.0.8-T2A.md).
+
+**Transition 1.0.8 T1 :** choix Portable / NSIS / MSI, téléchargement SHA-256 vérifié, reflet miroir au démarrage. Candidat DEV-HUB local ; ne pas publier le tag final avant recette. Voir [recette T1](docs/TRANSITION-1.0.8-T1.md).
+
 ---
 
 > **Le problème :** « Je joue à quoi ce soir ? »  
@@ -23,7 +202,7 @@ Créé par **Faboulous San**.
 
 **Version 1.0.7 — [CHANGELOG](CHANGELOG.md) :** menu sur les jaquettes, navigation SteamGridDB, confirmation d’import et paramètres GitHub simplifiés.
 
-## 🔄 Mises à jour GitHub — GameDraw 1.0.7
+## 🔄 Mises à jour GitHub — GameDraw 1.0.8
 
 **Au premier lancement**, juste après le choix de la langue, GameDraw demande : **« Souhaites-tu vérifier automatiquement les mises à jour au démarrage ? »** Tu peux répondre **Oui** ou **Non**, sans télécharger ni installer quoi que ce soit. Avant cette réponse, GameDraw ne vérifie pas GitHub. Le choix est sauvegardé et peut être modifié dans **Options → Mises à jour**. Les utilisateurs ayant déjà une configuration conservent leur choix existant.
 
@@ -33,7 +212,7 @@ Tu peux maintenant rechercher les nouvelles versions **directement dans GameDraw
 2. Sélectionne **Stable** (releases finales) ou **Bêta** (inclut les préversions).
 3. Clique sur **Rechercher une mise à jour** pour consulter la version, les nouveautés et les installateurs Windows publiés.
 4. Sélectionne un `.exe`/`.msi` GameDraw et clique sur **Télécharger dans Windows**. Confirme : une **barre de progression réelle** indique le pourcentage et le volume téléchargé ; le fichier arrive dans **Téléchargements** sans écraser un téléchargement existant.
-5. Installe-le **manuellement** après contrôle de sa provenance. GameDraw ne lance pas encore l'installateur automatiquement en 1.0.7.
+5. Installe-le **manuellement** après contrôle de sa provenance. GameDraw ne lance pas encore l'installateur automatiquement en 1.0.8 T1.
 
 ### Détection automatique désactivable
 
@@ -240,13 +419,13 @@ GameDraw existe sous trois formes.
 
 | Version | Fichier | Idéal pour |
 |---|---|---|
-| 🧙 **Installateur Windows** | `GameDraw_1.0.7_x64-setup.exe` | Installation classique et simple |
+| 🧙 **Installateur Windows** | `GameDraw_1.0.8_x64-setup.exe` | Installation classique et simple |
 | 🏢 **MSI** | `GameDraw_1.0.4_x64_en-US.msi` | Installation administrée / Windows Installer |
-| 🧳 **Portable** | `Portable\GameDraw.exe` | Lancer GameDraw sans installation |
+| 🧳 **Portable** | `Portable\GameDraw-PortableV1.0.8.exe` | Lancer GameDraw sans installation |
 
 ### 🧙 Installateur classique
 
-1. Lance `GameDraw_1.0.7_x64-setup.exe`.
+1. Lance `GameDraw_1.0.8_x64-setup.exe`.
 2. Suis l'assistant Windows.
 3. Lance **GameDraw**.
 4. Essaie de ne pas passer 25 minutes à choisir ton thème avant ton premier tirage.
@@ -256,7 +435,7 @@ GameDraw existe sous trois formes.
 Aucune installation :
 
 ```text
-Portable\GameDraw.exe
+Portable\GameDraw-PortableV1.0.8.exe
 ```
 
 Tu peux conserver ce dossier où tu veux et lancer directement l'application.
@@ -525,7 +704,7 @@ Dans **Options → Données → Supprimer toutes les données**, GameDraw ouvre 
 Les Options et la page Mises à jour ont un style harmonisé : boutons, cases et champs colorés selon le thème GameDraw, espacement et retours visuels cohérents. Les animations sont réduites si Windows demande une réduction des mouvements.
 
 
-## Listes de jeux embarquées — GameDraw 1.0.7 HF1
+## Listes de jeux embarquées — GameDraw 1.0.8 HF1
 
 L’application Windows embarque directement les listes CSV de découverte du projet, même en version portable, NSIS ou MSI. Dans **Bibliothèque → Importer → Listes fournies (complètes)**, choisis **PC (60)**, **Switch 1 (60)**, **Switch 2 (40)**, **Switch 1+2 (100)** ou **PC + Switch (160)** pour ajouter les deux plateformes en une opération. Tu disposes d’un aperçu et d’une confirmation. Les doublons sont ignorés, les jaquettes et fiches existantes sont préservées et les tags Switch 1/Switch 2 sont conservés. Ces listes sont des sélections de départ, **pas la liste exhaustive de tous les jeux sortis**. Tu peux toujours importer tes propres TXT/CSV.
 
@@ -542,3 +721,16 @@ Dans la fiche d'un jeu, ouvrez **Atelier SteamGridDB → Parcourir SteamGridDB d
 **Fenêtre d'édition :** la fiche est désormais un dialogue natif adapté à la fenêtre Windows ; sa barre d'actions et sa croix restent visibles même en cas de défilement ou de DPI 125/150 %. Échap ferme la fiche.
 
 **Mises à jour au lancement :** la question Oui/Non s'affiche après la langue lors d'une première installation. Pour une configuration conservée d'une version antérieure sans réponse enregistrée, elle est posée une seule fois lors du premier lancement de HF3. Votre choix est conservé.
+
+
+### Héritage C7 — artefacts Windows (noms actualisés pour 1.0.8)
+
+La release DEV-HUB produit `Livrables/Portable/GameDraw-PortableV1.0.8.exe`, le NSIS et le MSI de la même version. Seuls les bundles à jour sont collectés ; le fichier Cargo `target/release/gamedraw.exe` reste interne.
+
+**Mises à jour :** détection GitHub par tag SemVer et canal Stable/Bêta, quel que soit le titre de release ou le nom sûr du fichier Windows. Téléchargement seulement sur confirmation, installation toujours manuelle. Un nouveau fichier sous le tag `v1.0.7` n'est pas une mise à jour pour une 1.0.7. Le portable utilise toujours AppData et nécessite WebView2 sur Windows.
+
+Détails : `docs/STAB-C7-LIVRABLES-MISES-A-JOUR.md`.
+
+
+### STAB-C9 — Motion & Polish
+Correctifs cumulatifs 1.0.7. Voir [audit et recette C9](docs/STAB-C9-MOTION-POLISH.md). Compilation Windows à valider.

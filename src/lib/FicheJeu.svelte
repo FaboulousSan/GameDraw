@@ -1,4 +1,10 @@
 <script lang="ts">
+  import { createSettingsSaveTracker, type SettingsSaveStatus } from "./settings-save";
+  import { parsePlayHours, challengeProgress } from "./game-detail";
+  import { drawResultMotion } from "./theme-motion.mjs";
+  import { motionDuration } from "./ui-motion";
+  import { accentForeground } from "./themes";
+  import { sameCoverSearch, type CoverSearchIdentity } from "./cover-source";
   import CoverImage from "./CoverImage.svelte";
   import MenuContextuel from "./MenuContextuel.svelte";
   import type { ActionMenu } from "./menu-contextuel";
@@ -7,7 +13,7 @@
   import { onMount } from "svelte";
   import { open } from "@tauri-apps/plugin-dialog";
   import SteamGridDBPanel from "./SteamGridDBPanel.svelte";
-  import { api, type RawgGame } from "./api";
+  import { api, withComposite, compositeActive, type RawgGame } from "./api";
   import type { AppConfig, Game, StatutJeu } from "./types";
   import { ICONE_NOTATION_COMPOSANTS, ICONE_NOTATION_LABELS, ICONE_NOTATION_ORDER } from "./icones-notation";
   import { tr, labelStatut } from "./i18n";
@@ -26,10 +32,10 @@
     platformId: string;
     config: AppConfig;
     confirmer: (message: string) => Promise<boolean>;
-    onSave: (patch: Partial<Game>) => void;
+    onSave: (patch: Partial<Game>, target: { gameId: string; platformId: string }) => void | Promise<void>;
     onDelete: () => void;
     onClose: () => void;
-    onConfigChange: (cfg: AppConfig) => void;
+    onConfigChange: (cfg: AppConfig) => void | Promise<void>;
   } = $props();
 
   const IconeNote = $derived(ICONE_NOTATION_COMPOSANTS[config.iconeNotation]);
@@ -41,10 +47,30 @@
   // dans les deux modes : ce sont des bascules rapides, pas de l'édition.
   let mode = $state<"consultation" | "edition">("consultation");
   let ficheDialog: HTMLDialogElement;
+  let alive = true;
+  let gameSaveState = $state<SettingsSaveStatus>("idle");
+  let configSaveState = $state<SettingsSaveStatus>("idle");
+  let hoursInvalid = $state(false);
+  const progress = $derived(challengeProgress(game.defis));
+  const gameWrites = createSettingsSaveTracker(
+    ({ patch, target }: { patch: Partial<Game>; target: { gameId: string; platformId: string } }) => onSave(patch, target),
+    status => { gameSaveState = status; });
+  const configWrites = createSettingsSaveTracker((cfg: AppConfig) => onConfigChange(cfg), status => { configSaveState = status; });
+  function persistGame(patch: Partial<Game>, target = { gameId: game.id, platformId }) {
+    return gameWrites.save({ patch, target });
+  }
+  function saveDetails(patch: Partial<Game>) { void persistGame(patch).catch(() => {}); }
+  function saveConfig(cfg: AppConfig) { void configWrites.save(cfg).catch(() => {}); }
+  function changeHours(input: HTMLInputElement) {
+    const parsed = parsePlayHours(input.value, input.validity.badInput);
+    hoursInvalid = !parsed.ok;
+    if (parsed.ok) saveDetails({ heuresJouees: parsed.value });
+  }
+  let pulseFrame: number | null = null;
   onMount(() => {
     // L'API top-layer échappe à la barre intégrée et au scroll de la fiche.
     ficheDialog.showModal();
-    return () => { if (ficheDialog?.open) ficheDialog.close(); };
+    return () => { alive = false; if (pulseTimeout !== null) clearTimeout(pulseTimeout); if (pulseFrame !== null) cancelAnimationFrame(pulseFrame); gameWrites.dispose(); configWrites.dispose(); if (ficheDialog?.open) ficheDialog.close(); };
   });
 
   // svelte-ignore state_referenced_locally -- intentionnel : valeur de
@@ -78,6 +104,9 @@
     sourcesDisponibles.find((s) => aUneCle(s)) ?? sourcesDisponibles[0] ?? "steam"
   );
   let resultatsRawg = $state<RawgGame[] | null>(null);
+  let resultIdentity = $state<CoverSearchIdentity | null>(null);
+  const searchIdentity = (): CoverSearchIdentity => ({ source: sourceCover, query: rechercheRawg.trim(), gameId: game.id, platformId });
+  const resultsCurrent = $derived(sameCoverSearch(resultIdentity, searchIdentity()));
   let rawgEnCours = $state(false);
   let telechargementEnCours = $state(false);
   let erreurRawg = $state<string | null>(null);
@@ -91,43 +120,47 @@
 
 
   function majStatut(statut: StatutJeu) {
-    onSave({ statut });
+    saveDetails({ statut });
   }
   function majNote(note: number) {
-    onSave({ note: note === game.note ? 0 : note }); // re-cliquer sur la même étoile efface la note
+    saveDetails({ note: note === game.note ? 0 : note }); // re-cliquer sur la même étoile efface la note
     pulseNote = false;
     if (pulseTimeout) clearTimeout(pulseTimeout);
-    requestAnimationFrame(() => (pulseNote = true));
+    if (pulseFrame !== null) cancelAnimationFrame(pulseFrame);
+    pulseFrame = requestAnimationFrame(() => { pulseFrame = null; if (alive) pulseNote = true; });
     pulseTimeout = setTimeout(() => (pulseNote = false), 300);
   }
 
   function ajouterDefiLocal() {
     const texte = nouveauDefi.trim();
     if (!texte) return;
-    onSave({ defis: [...game.defis, { id: crypto.randomUUID(), texte, complete: false }] });
+    saveDetails({ defis: [...game.defis, { id: crypto.randomUUID(), texte, complete: false }] });
     nouveauDefi = "";
   }
   function basculerDefiLocal(defiId: string) {
-    onSave({ defis: game.defis.map((d) => (d.id === defiId ? { ...d, complete: !d.complete } : d)) });
+    saveDetails({ defis: game.defis.map((d) => (d.id === defiId ? { ...d, complete: !d.complete } : d)) });
   }
   function supprimerDefiLocal(defiId: string) {
-    onSave({ defis: game.defis.filter((d) => d.id !== defiId) });
+    saveDetails({ defis: game.defis.filter((d) => d.id !== defiId) });
   }
 
   async function choisirFichierLocal() {
     if (telechargementEnCours) return;
     erreurRawg = null;
     messageCover = null;
+    telechargementEnCours = true;
     try {
+      await withComposite(async () => {
+      const target = { gameId: game.id, platformId };
       const selection = await open({
         multiple: false,
         filters: [{ name: "Images", extensions: ["jpg", "jpeg", "png", "webp", "gif"] }],
       });
       if (!selection || Array.isArray(selection)) return;
-      telechargementEnCours = true;
-      const chemin = await api.saveLocalCover(platformId, game.id, selection);
-      onSave({ cover: chemin });
+      const chemin = await api.saveLocalCover(target.platformId, target.gameId, selection);
+      await persistGame({ cover: chemin }, target);
       messageCover = tr(config.langue, "Image enregistrée ! Tu peux maintenant fermer la fiche : elle sera aussi visible dans la Bibliothèque.", "Image saved! You can now close this game detail; it is also available in the library.");
+      });
     } catch (e) {
       erreurRawg = `${tr(config.langue, "Impossible d'importer cette image", "Cannot import this image")} : ${String(e)}`;
     } finally {
@@ -143,8 +176,8 @@
     messageCover = null;
   }
 
-  function imageSteamGridDBAppliquee(path: string) {
-    onSave({ cover: path });
+  async function imageSteamGridDBAppliquee(path: string, target: { gameId: string; platformId: string }) {
+    await persistGame({ cover: path }, target);
     messageCover = tr(config.langue, "Jaquette SteamGridDB enregistrée.", "SteamGridDB cover saved.");
   }
 
@@ -154,18 +187,22 @@
   // la recherche via fenêtre intégrée.
   async function utiliserUrlCollee() {
     const url = urlCollee.trim();
-    if (!url) return;
+    if (!url || telechargementEnCours) return;
     if (!/^https?:\/\//i.test(url)) {
       erreurRawg = tr(config.langue, "L’adresse doit commencer par http:// ou https://", "The address must start with http:// or https://");
       return;
     }
     telechargementEnCours = true;
     erreurRawg = null;
+    messageCover = null;
     try {
-      const chemin = await api.downloadCover(platformId, game.id, url);
-      onSave({ cover: chemin });
+      await withComposite(async () => {
+      const target = { gameId: game.id, platformId };
+      const chemin = await api.downloadCover(target.platformId, target.gameId, url);
+      await persistGame({ cover: chemin }, target);
       messageCover = tr(config.langue, "Jaquette téléchargée et enregistrée.", "Cover downloaded and saved.");
       urlCollee = "";
+      });
     } catch (e) {
       erreurRawg = `${tr(config.langue, "Téléchargement impossible", "Download failed")} : ${e}`;
     } finally {
@@ -174,7 +211,7 @@
   }
 
   async function rechercherCouverture(sourceForcee?: SourceCover) {
-    if (rawgEnCours) return;
+    if (rawgEnCours || telechargementEnCours || !alive) return;
     const source = sourceForcee ?? sourceCover;
     const query = rechercheRawg.trim();
     if (!query || (SOURCES_INFO[source].needsKey && !aUneCle(source))) {
@@ -184,33 +221,41 @@
       return;
     }
     sourceCover = source;
+    const requested = searchIdentity();
+    const current = () => alive && mode === "edition" && sameCoverSearch(requested, searchIdentity());
+    resultIdentity = null;
     rawgEnCours = true;
     erreurRawg = null;
     resultatsRawg = null;
     try {
-      if (source === "rawg") {
-        resultatsRawg = await api.rawgSearch(config.rawgApiKey.trim(), query);
-      } else {
-        resultatsRawg = await api.steamStoreSearch(query);
-      }
+      const found = source === "rawg"
+        ? await api.rawgSearch(config.rawgApiKey.trim(), query)
+        : await api.steamStoreSearch(query);
+      if (current()) { resultIdentity = requested; resultatsRawg = found; }
     } catch (e) {
-      erreurRawg = String(e);
+      if (current()) erreurRawg = String(e);
     } finally {
-      rawgEnCours = false;
+      if (alive) rawgEnCours = false;
     }
   }
 
   async function utiliserResultat(resultat: RawgGame) {
-    if (!resultat.coverUrl && sourceCover !== "steam") return;
+    if (!alive || mode !== "edition" || rawgEnCours || telechargementEnCours || !resultsCurrent || !resultIdentity || !resultatsRawg?.includes(resultat)) return;
+    const source = resultIdentity.source;
+    const target = { gameId: resultIdentity.gameId, platformId: resultIdentity.platformId };
+    if (!resultat.coverUrl && source !== "steam") return;
     telechargementEnCours = true;
     erreurRawg = null;
+    messageCover = null;
     try {
-      const chemin = sourceCover === "steam"
-        ? await api.downloadSteamCover(platformId, game.id, resultat.id)
-        : await api.downloadCover(platformId, game.id, resultat.coverUrl!);
-      onSave({ cover: chemin });
+      await withComposite(async () => {
+      const chemin = source === "steam"
+        ? await api.downloadSteamCover(target.platformId, target.gameId, resultat.id)
+        : await api.downloadCover(target.platformId, target.gameId, resultat.coverUrl!);
+      await persistGame({ cover: chemin }, target);
       messageCover = tr(config.langue, "Jaquette téléchargée et enregistrée.", "Cover downloaded and saved.");
       resultatsRawg = null;
+      });
     } catch (e) {
       erreurRawg = String(e);
     } finally {
@@ -220,7 +265,7 @@
 
   async function supprimer() {
     const confirme = await confirmer(config.langue === "en" ? `Delete “${game.nom}” from the library?` : `Supprimer « ${game.nom} » de la bibliothèque ?`);
-    if (confirme) onDelete();
+    if (confirme && alive) onDelete();
   }
 
   function ouvrirMenuJaquette(event: MouseEvent) {
@@ -240,40 +285,55 @@
         const ok = await confirmer(tr(config.langue,
           `Retirer la jaquette de « ${game.nom} » ? Le jeu sera conservé.`,
           `Remove the cover from “${game.nom}”? The game will be kept.`));
-        if (ok) onSave({ cover: null });
+        if (ok && alive) saveDetails({ cover: null });
       },
     });
     coverMenu = { x: event.clientX, y: event.clientY, actions };
   }
 
-  function onKeydown(e: KeyboardEvent) {
-    if (e.key === "Escape" && !sgdbPanelOpen) onClose();
+  function requestClose() {
+    if (!sgdbPanelOpen && !compositeActive()) onClose();
   }
 </script>
 
-<svelte:window onkeydown={onKeydown} />
-
 <!-- Dialogue natif dans la top-layer, pas un div fixe dépendant d'un conteneur défilant. -->
 <dialog bind:this={ficheDialog} class="fiche-dialog" aria-label={game.nom}
-  oncancel={(e) => { e.preventDefault(); if (!sgdbPanelOpen) onClose(); }}>
+  oncancel={(e) => { e.preventDefault(); if (coverMenu) coverMenu = null; else requestClose(); }}>
   <div class="fiche glass">
     <div class="fiche-toolbar">
-      <span class="fiche-toolbar-label">{tr(config.langue, "Fiche du jeu", "Game details")} · {game.nom}</span>
+      <div class="fiche-toolbar-heading">
+        <span class="fiche-emblem" aria-hidden="true"><svg viewBox="0 0 32 32" fill="none"><rect x="4" y="4" width="24" height="24" rx="8" stroke="currentColor" opacity=".4"/><path d="M10 12h12l3 8-3 3-5-4h-2l-5 4-3-3zM11 16h6m-3-3v6m6-4h.1m2 3h.1" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+        <div class="fiche-toolbar-copy"><span class="fiche-toolbar-label">{tr(config.langue, "Fiche du jeu", "Game details")} · {game.nom}</span><span class="fiche-mode">{mode === "edition" ? tr(config.langue, "Édition", "Editing") : tr(config.langue, "Consultation", "Overview")}</span></div>
+      </div>
       <div class="fiche-toolbar-buttons">
     <button
       class="crayon"
-      onclick={() => (mode = mode === "consultation" ? "edition" : "consultation")}
+      onclick={() => { mode = mode === "consultation" ? "edition" : "consultation"; hoursInvalid = false; }}
+      aria-pressed={mode === "edition"}
       aria-label={mode === "consultation" ? tr(config.langue, "Modifier", "Edit") : tr(config.langue, "Terminer la modification", "Finish editing")}
       title={mode === "consultation" ? tr(config.langue, "Modifier", "Edit") : tr(config.langue, "Terminer la modification", "Finish editing")}
     >
       {#if mode === "consultation"}<Pencil size={16} strokeWidth={2.2} />{:else}<Check size={16} strokeWidth={2.2} />{/if}
     </button>
-    <button class="fermer" type="button" onclick={onClose} aria-label={tr(config.langue, "Fermer la fiche", "Close game details")} title={tr(config.langue, "Fermer (Échap)", "Close (Escape)")}><X size={20} strokeWidth={2.2} /></button>
+    <button class="fermer" type="button" onclick={requestClose} aria-label={tr(config.langue, "Fermer la fiche", "Close game details")} title={tr(config.langue, "Fermer (Échap)", "Close (Escape)")}><X size={20} strokeWidth={2.2} /></button>
       </div>
+    </div>
+    <div class="fiche-save-strip" class:save-error={gameSaveState === "error" || configSaveState === "error"}>
+      <span class="fiche-save-text" role="status">
+        {#if gameSaveState === "error" || configSaveState === "error"}
+          {tr(config.langue, "Enregistrement non confirmé", "Save not confirmed")}
+        {:else if gameSaveState === "saving" || configSaveState === "saving"}
+          {tr(config.langue, "Enregistrement…", "Saving…")}
+        {:else if gameSaveState === "saved" || configSaveState === "saved"}
+          {tr(config.langue, "Modifications enregistrées", "Changes saved")}
+        {:else}{tr(config.langue, "Enregistrement automatique à chaque modification", "Automatic saving on change")}{/if}
+      </span>
+      {#if gameSaveState === "error"}<button class="fiche-retry" onclick={() => saveDetails({})}>{tr(config.langue, "Réessayer la fiche", "Retry game save")}</button>{/if}
+      {#if configSaveState === "error"}<button class="fiche-retry" onclick={() => saveConfig(config)}>{tr(config.langue, "Réessayer les préférences", "Retry preferences")}</button>{/if}
     </div>
     <div class="fiche-scroll">
     <div class="colonnes">
-      <div class="colonne-cover" in:fly={{ x: -16, duration: 240, delay: 40 }}>
+      <div class="colonne-cover" in:fly={{ x: -8, duration: motionDuration(200), delay: motionDuration(30) }}>
         <!-- Intercepter le clic droit : le menu WebView2 « Inspecter » n’a pas sa place sur une jaquette. -->
         <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
         <div class="cover-cadre" oncontextmenu={ouvrirMenuJaquette} role="group" aria-label={tr(config.langue, "Jaquette : clic droit pour les actions", "Cover: right-click for actions")}>
@@ -297,6 +357,7 @@
         <div class="coller-url">
           <input
             type="text"
+            aria-label={tr(config.langue, "Adresse de la jaquette", "Cover address")}
             placeholder={tr(config.langue, "Coller l’adresse d’une image…", "Paste an image address…")}
             bind:value={urlCollee}
             onkeydown={(e) => e.key === "Enter" && utiliserUrlCollee()}
@@ -314,7 +375,7 @@
         {:else}
           <div class="choix-source">
             {#each sourcesDisponibles as s}
-              <button class="source-btn" class:active={sourceCover === s} onclick={() => { sourceCover = s; resultatsRawg = null; }}>
+              <button class="source-btn" class:active={sourceCover === s} disabled={rawgEnCours || telechargementEnCours} onclick={() => { sourceCover = s; resultatsRawg = null; resultIdentity = null; erreurRawg = null; }}>
                 {SOURCES_INFO[s].label}
               </button>
             {/each}
@@ -327,12 +388,12 @@
             </p>
           {:else}
             <div class="recherche-rawg">
-              <input type="text" placeholder={tr(config.langue, "Nom à rechercher", "Name to search")} bind:value={rechercheRawg} onkeydown={(e) => e.key === "Enter" && rechercherCouverture()} />
-              <button class="action-cover" onclick={() => rechercherCouverture()} disabled={rawgEnCours}>
+              <input type="text" aria-label={tr(config.langue, "Nom à rechercher", "Name to search")} placeholder={tr(config.langue, "Nom à rechercher", "Name to search")} bind:value={rechercheRawg} onkeydown={(e) => e.key === "Enter" && rechercherCouverture()} />
+              <button class="action-cover" onclick={() => rechercherCouverture()} disabled={rawgEnCours || telechargementEnCours}>
                 {#if rawgEnCours}<Loader2 size={15} strokeWidth={2.2} class="spin" />{:else}<Search size={15} strokeWidth={2.2} />{/if}
                 {tr(config.langue, "Rechercher", "Search")}
               </button>
-            {#if resultatsRawg}
+            {#if resultatsRawg && resultsCurrent}
               <div class="resultats-rawg">
                 {#each resultatsRawg as r (r.id)}
                   <button class="resultat" onclick={() => utiliserResultat(r)} disabled={(!r.coverUrl && sourceCover !== "steam") || telechargementEnCours}>
@@ -351,14 +412,14 @@
         {#if messageCover}
           <div class="cover-import-confirmation" role="status">
             <p class="message-cover">{messageCover}</p>
-            <button type="button" class="action-cover" onclick={onClose}><Check size={15}/>{tr(config.langue, "Terminer et fermer la fiche", "Done — close game details")}</button>
+            <button type="button" class="action-cover" onclick={requestClose}><Check size={15}/>{tr(config.langue, "Terminer et fermer la fiche", "Done — close game details")}</button>
           </div>
         {/if}
 
         {/if}
       </div>
 
-      <div class="colonne-info" in:fly={{ x: 16, duration: 240, delay: 80 }}>
+      <div class="colonne-info" in:fly={{ x: 8, duration: motionDuration(200), delay: motionDuration(45) }}>
         <h2>{game.nom}</h2>
 
         <p class="eyebrow">{tr(config.langue, "Statut", "Status")}</p>
@@ -367,8 +428,9 @@
             <button
               class="badge"
               class:active={game.statut === s.id}
-              style={game.statut === s.id ? `background: ${s.couleur}; border-color: ${s.couleur};` : ""}
+              style={game.statut === s.id ? `background: ${s.couleur}; border-color: ${s.couleur}; color: ${/^#[0-9a-f]{6}$/i.test(s.couleur) ? accentForeground(s.couleur) : "var(--on-accent)"};` : ""}
               onclick={() => majStatut(s.id)}
+              aria-pressed={game.statut === s.id}
             >
               {labelStatut(config.langue, s.id, s.label, s.integre)}
             </button>
@@ -383,7 +445,8 @@
               <button
                 class="swatch-icone"
                 class:actif={config.iconeNotation === ic}
-                onclick={() => onConfigChange({ ...config, iconeNotation: ic })}
+                onclick={() => saveConfig({ ...config, iconeNotation: ic })}
+                aria-pressed={config.iconeNotation === ic}
                 title={ICONE_NOTATION_LABELS[ic]}
                 aria-label="Icône {ICONE_NOTATION_LABELS[ic]}"
               >
@@ -394,7 +457,7 @@
         </div>
         <div class="etoiles" class:pulse={pulseNote}>
           {#each [1, 2, 3, 4, 5] as n}
-            <button class="etoile" onclick={() => majNote(n)} aria-label="{n} {ICONE_NOTATION_LABELS[config.iconeNotation]}">
+            <button class="etoile" aria-pressed={game.note === n} onclick={() => majNote(n)} aria-label="{n} {ICONE_NOTATION_LABELS[config.iconeNotation]}">
               <IconeNote size={20} strokeWidth={2} fill={n <= game.note ? "var(--accent)" : "none"} color="var(--accent)" />
             </button>
           {/each}
@@ -404,7 +467,8 @@
           <button
             class="marqueur-coeur"
             class:actif={game.envieDeFaire}
-            onclick={() => onSave({ envieDeFaire: !game.envieDeFaire })}
+            aria-pressed={game.envieDeFaire}
+            onclick={() => saveDetails({ envieDeFaire: !game.envieDeFaire })}
           >
             <Heart size={16} strokeWidth={2.2} fill={game.envieDeFaire ? "var(--accent)" : "none"} color="var(--accent)" />
             {tr(config.langue, "Envie de faire", "Want to play")}
@@ -412,7 +476,8 @@
           <button
             class="marqueur-coeur coup-de-coeur"
             class:actif={game.coupDeCoeur}
-            onclick={() => onSave({ coupDeCoeur: !game.coupDeCoeur })}
+            aria-pressed={game.coupDeCoeur}
+            onclick={() => saveDetails({ coupDeCoeur: !game.coupDeCoeur })}
           >
             <Heart size={16} strokeWidth={2.2} fill={game.coupDeCoeur ? "var(--danger)" : "none"} color="var(--danger)" />
             {tr(config.langue, "Coup de cœur", "Favorite")}
@@ -420,7 +485,8 @@
           <button
             class="marqueur-coeur complete-100"
             class:actif={game.complete100}
-            onclick={() => onSave({ complete100: !game.complete100 })}
+            aria-pressed={game.complete100}
+            onclick={() => saveDetails({ complete100: !game.complete100 })}
           >
             <Award size={16} strokeWidth={2.2} fill={game.complete100 ? "#EAB308" : "none"} color="#EAB308" />
             100%
@@ -432,14 +498,18 @@
           {tr(config.langue, "Défis", "Challenges")} {#if game.defis.length > 0}({game.defis.filter((d) => d.complete).length}/{game.defis.length}){/if}
         </p>
         {#if game.defis.length > 0}
+          <div class="fiche-progress" role="group" aria-label={tr(config.langue, "Progression des défis", "Challenge progress")}>
+            <svg viewBox="0 0 44 44" aria-hidden="true" use:drawResultMotion={progress.ratio === 1}><circle cx="22" cy="22" r="17" fill="none" stroke="var(--border)" stroke-width="4"/><circle data-result-ring cx="22" cy="22" r="17" pathLength="1" stroke-dasharray={`${progress.ratio} ${1 - progress.ratio}` } stroke="currentColor" fill="none" stroke-width="4" stroke-linecap="round" transform="rotate(-90 22 22)" opacity={progress.done ? 1 : 0}/></svg>
+            <div><strong>{progress.done} / {progress.total}</strong><span>{tr(config.langue, "Défis terminés", "Challenges completed")}</span></div>
+          </div>
           <div class="liste-defis">
             {#each game.defis as defi (defi.id)}
               <div class="ligne-defi">
-                <button class="case-defi" onclick={() => basculerDefiLocal(defi.id)} aria-label="Basculer le défi">
+                <button class="case-defi" onclick={() => basculerDefiLocal(defi.id)} aria-label={tr(config.langue, "Basculer le défi", "Toggle challenge") + ": " + defi.texte} aria-pressed={defi.complete}>
                   {#if defi.complete}<SquareCheck size={16} strokeWidth={2.2} color="var(--success)" />{:else}<Square size={16} strokeWidth={2} color="var(--muted)" />{/if}
                 </button>
                 <span class="texte-defi" class:fait={defi.complete}>{defi.texte}</span>
-                <button class="retirer-defi" onclick={() => supprimerDefiLocal(defi.id)} aria-label="Supprimer le défi">
+                <button class="retirer-defi" onclick={() => supprimerDefiLocal(defi.id)} aria-label={tr(config.langue, "Supprimer le défi", "Delete challenge") + ": " + defi.texte}>
                   <X size={13} strokeWidth={2.2} />
                 </button>
               </div>
@@ -449,11 +519,12 @@
         <div class="ajout-defi">
           <input
             type="text"
+            aria-label={tr(config.langue, "Nouveau défi", "New challenge")}
             placeholder={tr(config.langue, "Nouveau défi (ex. Terminer en difficile)", "New challenge (e.g. Finish on hard)")}
             bind:value={nouveauDefi}
             onkeydown={(e) => e.key === "Enter" && ajouterDefiLocal()}
           />
-          <button class="btn-ajout-defi" onclick={ajouterDefiLocal} disabled={!nouveauDefi.trim()} aria-label="Ajouter le défi">
+          <button class="btn-ajout-defi" onclick={ajouterDefiLocal} disabled={!nouveauDefi.trim()} aria-label={tr(config.langue, "Ajouter le défi", "Add challenge")}>
             <Plus size={16} strokeWidth={2.2} />
           </button>
         </div>
@@ -464,31 +535,34 @@
             <input
               type="number"
               min="0"
-              step="0.5"
+              step="any"
+              aria-invalid={hoursInvalid}
+              oninput={(e) => { hoursInvalid = !parsePlayHours(e.currentTarget.value, e.currentTarget.validity.badInput).ok; }}
               value={game.heuresJouees ?? ""}
-              onchange={(e) => onSave({ heuresJouees: e.currentTarget.value ? Number(e.currentTarget.value) : null })}
+              onchange={(e) => changeHours(e.currentTarget)}
             />
+            {#if hoursInvalid}<span class="fiche-field-error" role="alert">{tr(config.langue, "Indique un nombre positif ou zéro.", "Enter a non-negative number.")}</span>{/if}
           </label>
 
           <label class="champ">
             <span class="eyebrow">{tr(config.langue, "Tags (séparés par virgule)", "Tags (comma-separated)")}</span>
-            <input type="text" value={game.tags} onchange={(e) => onSave({ tags: e.currentTarget.value })} />
+            <input type="text" value={game.tags} onchange={(e) => saveDetails({ tags: e.currentTarget.value })} />
           </label>
 
           <label class="champ">
             <span class="eyebrow">{tr(config.langue, "Description", "Description")}</span>
-            <textarea rows="2" value={game.description} onchange={(e) => onSave({ description: e.currentTarget.value })}></textarea>
+            <textarea rows="2" value={game.description} onchange={(e) => saveDetails({ description: e.currentTarget.value })}></textarea>
           </label>
 
           <label class="champ">
             <span class="eyebrow">{tr(config.langue, "Commentaire personnel", "Personal comment")}</span>
-            <textarea rows="2" value={game.commentaire} onchange={(e) => onSave({ commentaire: e.currentTarget.value })}></textarea>
+            <textarea rows="2" value={game.commentaire} onchange={(e) => saveDetails({ commentaire: e.currentTarget.value })}></textarea>
           </label>
 
           {#if game.statut === "Termine" || game.statut === "Abandonne"}
             <label class="champ">
               <span class="eyebrow">{tr(config.langue, "Type de fin", "Completion type")}</span>
-              <select value={game.typeFin} onchange={(e) => onSave({ typeFin: e.currentTarget.value })}>
+              <select class="gd-native-select" value={game.typeFin} onchange={(e) => saveDetails({ typeFin: e.currentTarget.value })}>
                 <option value="">—</option>
                 <option value="100%">100%</option>
                 <option value="Histoire principale">{tr(config.langue, "Histoire principale", "Main story")}</option>
@@ -562,25 +636,35 @@
     background: transparent; color: var(--text); overflow: hidden;
     border-radius: 18px; box-shadow: 0 25px 95px rgba(0,0,0,.55);
   }
-  .fiche-dialog::backdrop { background:rgba(0,0,0,.67); backdrop-filter:blur(5px); }
+  .fiche-dialog::backdrop { background:rgba(0,0,0,.67);  }
   .fiche { display:flex; flex-direction:column; height:100%; width:100%; max-width:none;
-    max-height:none; overflow:hidden; padding:0; animation:fiche-glow .6s ease-out; }
+    max-height:none; overflow:hidden; padding:0; animation:fiche-glow .24s var(--ui-ease); }
   .fiche-toolbar { flex:none; position:relative; z-index:3; display:flex; align-items:center;
     justify-content:space-between; gap:10px; padding:10px 14px;
-    background:color-mix(in srgb,var(--input) 78%,var(--card));
+    background:linear-gradient(145deg,var(--studio-top,var(--card)),var(--studio-bottom,var(--card)));
     border-bottom:1px solid var(--border); min-height:51px; }
   .fiche-toolbar-label { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
     color:var(--text); font-size:.85rem; font-weight:750; }
+  .fiche-toolbar-heading { display:flex; align-items:center; gap:9px; min-width:0; }
+  .fiche-toolbar-copy { display:grid; min-width:0; gap:2px; }
+  .fiche-emblem { display:grid; place-items:center; width:38px; height:38px; flex:none; border-radius:12px; color:var(--studio-ink,var(--accent)); border:1px solid var(--border); background:linear-gradient(145deg,var(--studio-top,var(--card)),var(--input)); }
+  .fiche-emblem svg { width:28px; height:28px; }
+  .fiche-mode { color:var(--studio-muted,var(--muted)); font-size:.72rem; }
+  .fiche-save-strip { display:flex; flex-wrap:wrap; align-items:center; gap:6px; padding:7px 14px; border-bottom:1px solid var(--border); background:var(--card); }
+  .fiche-save-strip.save-error { border-bottom-color:var(--danger); background:color-mix(in srgb,var(--danger) 8%,var(--card)); }
+  .fiche-save-text { color:var(--studio-muted,var(--muted)); font-size:.76rem; flex:1 1 180px; }
+  .fiche-retry { min-height:32px; border:1px solid var(--border); border-radius:8px; background:var(--input); color:var(--text); padding:4px 8px; cursor:pointer; font:inherit; font-size:.76rem; }
+  .fiche-field-error { color:var(--danger); font-size:.78rem; }
   .fiche-toolbar-buttons { display:flex; flex:none; gap:8px; align-items:center; }
   .fiche-scroll { flex:1; min-height:0; overflow-y:auto; overscroll-behavior:contain;
     padding:var(--space-4); scrollbar-gutter:stable; }
   @keyframes fiche-glow {
-    0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--glow) 60%, transparent); }
-    40% { box-shadow: 0 0 40px 6px color-mix(in srgb, var(--glow) 45%, transparent); }
-    100% { box-shadow: 0 8px 30px rgba(0, 0, 0, 0.22); }
+    from { opacity: .72; }
+    to { opacity: 1; }
   }
 
   .fermer {
+    min-width:36px; min-height:36px; display:grid; place-items:center;
     position: relative;
     background: transparent;
     border: none;
@@ -594,6 +678,7 @@
     background: color-mix(in srgb, var(--input) 80%, transparent);
   }
   .crayon {
+    min-width:36px; min-height:36px; align-items:center; justify-content:center;
     position: relative;
     background: color-mix(in srgb, var(--accent) 15%, transparent);
     border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
@@ -618,16 +703,19 @@
 
   .colonnes {
     display: grid;
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     gap: var(--space-4);
+    min-width: 0;
   }
   @media (min-width: 520px) {
     .colonnes {
-      grid-template-columns: 180px 1fr;
+      grid-template-columns: 180px minmax(0, 1fr);
     }
   }
 
   .colonne-cover {
+    min-width: 0;
+    overflow-wrap: anywhere;
     display: flex;
     flex-direction: column;
     gap: var(--space-2);
@@ -642,12 +730,13 @@
     border-radius: var(--radius-sm);
     overflow: hidden;
     background: var(--input);
-    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.35);
-    transition: box-shadow 0.35s ease;
+    border: 1px solid var(--border);
+    box-shadow: 0 8px 20px var(--studio-shadow, rgba(0, 0, 0, 0.35));
+    transition: border-color 160ms ease;
   }
   .cover-cadre:hover {
     /* Le relief porte sur le cadre, jamais sur les pixels de la jaquette. */
-    box-shadow: 0 10px 25px rgba(0, 0, 0, 0.4), 0 0 0 1px var(--accent);
+    border-color: var(--studio-outline, var(--accent));
   }
 
   .coller-url {
@@ -655,6 +744,7 @@
     gap: 5px;
     margin-top: 6px;
   }
+  .coller-url .action-cover { width:auto; flex:none; }
   .coller-url input {
     flex: 1;
     min-width: 0;
@@ -711,6 +801,7 @@
   .action-cover:hover {
     background: color-mix(in srgb, var(--accent) 20%, var(--input));
   }
+  .source-btn:disabled { opacity: .6; cursor: not-allowed; }
   .action-cover:disabled {
     opacity: 0.6;
     cursor: not-allowed;
@@ -736,11 +827,17 @@
     color: var(--text);
     border: 1px solid var(--border);
     border-radius: var(--radius-sm);
-    padding: 6px 8px;
+    padding: 9px 10px;
+    min-height: 38px;
     font-family: var(--font-body);
     font-size: 0.85rem;
     width: 100%;
-    resize: vertical;
+    min-width: 0;
+    transition: border-color 160ms ease;
+  }
+  textarea { resize:vertical; min-height:64px; }
+  input:focus, textarea:focus, select:focus { border-color:var(--studio-outline,var(--accent)); }
+  input[aria-invalid="true"] { border-color:var(--danger);
   }
 
   .resultats-rawg {
@@ -789,6 +886,8 @@
   }
 
   .colonne-info {
+    min-width: 0;
+    overflow-wrap: anywhere;
     display: flex;
     flex-direction: column;
     gap: var(--space-2);
@@ -819,12 +918,13 @@
     cursor: pointer;
     transition: transform 0.15s var(--spring), background-color 0.2s ease, box-shadow 0.2s ease;
   }
+  .badge { max-width: 100%; overflow-wrap: anywhere; }
   .badge:hover {
     transform: translateY(-1px);
   }
   .badge.active {
     background: var(--accent);
-    color: var(--darkbg);
+    color: var(--on-accent);
     border-color: var(--accent);
     box-shadow: 0 3px 12px color-mix(in srgb, var(--accent) 45%, transparent);
     animation: badge-pop 0.3s var(--spring);
@@ -938,12 +1038,18 @@
     gap: 4px;
   }
 
+  .fiche-progress { display:flex; gap:10px; align-items:center; padding:8px 12px; border:1px solid var(--border); border-radius:12px; background:linear-gradient(145deg,var(--studio-top,var(--card)),var(--studio-bottom,var(--input))); }
+  .fiche-progress svg { width:44px; height:44px; color:var(--studio-ink,var(--accent)); flex:none; }
+  .fiche-progress div { display:grid; gap:3px; }
+  .fiche-progress strong { font-variant-numeric:tabular-nums; color:var(--text); }
+  .fiche-progress span { color:var(--muted); font-size:.76rem; }
   .liste-defis {
     display: flex;
     flex-direction: column;
     gap: 3px;
   }
   .ligne-defi {
+    padding:6px; border:1px solid var(--border); border-radius:8px; background:var(--input);
     display: flex;
     align-items: center;
     gap: 6px;
@@ -985,6 +1091,7 @@
     gap: 6px;
   }
   .ajout-defi input {
+    min-width: 0;
     flex: 1;
   }
   .btn-ajout-defi {
@@ -1027,6 +1134,10 @@
   }
   @keyframes spin {
     to { transform: rotate(360deg); }
+  }
+  @media (forced-colors: active) {
+    .badge[aria-pressed="true"], .marqueur-coeur[aria-pressed="true"], .crayon[aria-pressed="true"] { forced-color-adjust:none; background:Highlight!important; color:HighlightText!important; border-color:Highlight!important; }
+    .fiche-progress svg { color:CanvasText; }
   }
   @media (max-width: 620px) {
     .fiche-dialog { width:calc(100vw - 10px); height:calc(100dvh - 10px); border-radius:12px; }

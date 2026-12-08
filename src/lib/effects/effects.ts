@@ -757,14 +757,15 @@ function aurore(canvas: HTMLCanvasElement, dureeMs?: number) {
         const a = Math.max(p.life, 0) * 0.4;
         ctx.save();
         // Voile ondulant dessiné en bandes verticales dégradées.
-        for (let x = 0; x <= w; x += 6) {
+        const step = Math.max(6, Math.ceil(w / 80));
+        for (let x = 0; x < w; x += step) {
           const y = h * 0.3 + p.offset + Math.sin(x * 0.012 + p.phase) * p.amplitude;
           const g = ctx.createLinearGradient(0, y - 40, 0, y + 40);
           g.addColorStop(0, p.color + "0)");
           g.addColorStop(0.5, p.color + a + ")");
           g.addColorStop(1, p.color + "0)");
           ctx.fillStyle = g;
-          ctx.fillRect(x, y - 40, 7, 80);
+          ctx.fillRect(x, y - 40, step + 1, 80);
         }
         ctx.restore();
       };
@@ -1036,7 +1037,7 @@ function ondeGravite(canvas: HTMLCanvasElement, dureeMs?: number) {
   // qui ondule, plutôt que des particules libres.
   const accent = accentColor();
   return runParticles(canvas, (w, h) => {
-    const pas = 26;
+    const pas = Math.max(26, Math.ceil(w / 15), Math.ceil(h / 12));
     const points: Particle[] = [];
     for (let gx = pas / 2; gx < w; gx += pas) {
       for (let gy = pas / 2; gy < h; gy += pas) {

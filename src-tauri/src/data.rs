@@ -46,6 +46,15 @@ pub struct AppConfig {
     // Ajouté en v19 : notification/toast dédiés au déblocage de succès.
     #[serde(rename = "notifierSucces", default = "defaut_true")]
     pub notifier_succes: bool,
+    // Missing preferences inherit legacy values in the frontend.
+    #[serde(rename = "notifierFinSessionWindows", default, skip_serializing_if = "Option::is_none")]
+    pub notifier_fin_session_windows: Option<bool>,
+    #[serde(rename = "notifierSuccesWindows", default, skip_serializing_if = "Option::is_none")]
+    pub notifier_succes_windows: Option<bool>,
+    #[serde(rename = "notifierMiseAJourInterne", default, skip_serializing_if = "Option::is_none")]
+    pub notifier_mise_a_jour_interne: Option<bool>,
+    #[serde(rename = "notifierMiseAJourWindows", default, skip_serializing_if = "Option::is_none")]
+    pub notifier_mise_a_jour_windows: Option<bool>,
     // v20 : objectifs de session avec unité (minutes/heures/jours), plus
     // seulement des minutes brutes.
     #[serde(rename = "objectifParDefaut", default = "defaut_objectif_par_defaut")]
@@ -128,6 +137,20 @@ pub struct AppConfig {
     // v1.0.5 — Recherche facultative GitHub Releases ; aucun accès réseau par défaut.
     #[serde(rename = "updatesAutoCheck", default)]
     pub updates_auto_check: bool,
+    #[serde(rename = "updatesAutoDownload", default)]
+    pub updates_auto_download: bool,
+    #[serde(rename = "updatesLastDownloadedTag", default)]
+    pub updates_last_downloaded_tag: String,
+    #[serde(rename = "updatesLastDownloadedPath", default)]
+    pub updates_last_downloaded_path: String,
+    #[serde(rename = "updatesEdition", default)]
+    pub updates_edition: String,
+    #[serde(rename = "updatesEditionExe", default)]
+    pub updates_edition_exe: String,
+    #[serde(rename = "updatesLastDownloadedAsset", default)]
+    pub updates_last_downloaded_asset: String,
+    #[serde(rename = "updatesLastDownloadedExe", default)]
+    pub updates_last_downloaded_exe: String,
     #[serde(rename = "updatesConsentAnswered", default)]
     pub updates_consent_answered: bool,
     #[serde(rename = "updatesGithubRepo", default = "defaut_updates_github_repo")]
@@ -285,6 +308,10 @@ impl Default for AppConfig {
             avertir_avant_nouveau_tirage: true,
             notifier_fin_session: true,
             notifier_succes: true,
+            notifier_fin_session_windows: Some(true),
+            notifier_succes_windows: Some(true),
+            notifier_mise_a_jour_interne: Some(true),
+            notifier_mise_a_jour_windows: Some(true),
             objectif_par_defaut: defaut_objectif_par_defaut(),
             objectifs_disponibles: defaut_objectifs_disponibles(),
             nombre_historique: defaut_nombre_historique(),
@@ -312,6 +339,13 @@ impl Default for AppConfig {
             icone_fenetre: defaut_icone_fenetre(),
             badges_desactives: Vec::new(),
             updates_auto_check: false,
+            updates_auto_download: false,
+            updates_last_downloaded_tag: String::new(),
+            updates_last_downloaded_path: String::new(),
+            updates_edition: "unknown".into(),
+            updates_edition_exe: String::new(),
+            updates_last_downloaded_asset: String::new(),
+            updates_last_downloaded_exe: String::new(),
             updates_consent_answered: false,
             updates_github_repo: defaut_updates_github_repo(),
             updates_channel: defaut_updates_channel(),
@@ -483,17 +517,82 @@ where
     serde_json::from_str(&raw).map_err(|e| format!("parsing {:?}: {e}", path))
 }
 
+/// Unique, exclusively created sibling temp file; never truncate another writer's temp.
+/// Sync on the same writable handle (Windows FlushFileBuffers), then close before rename.
+/// This protects an individual JSON file, not a transaction spanning multiple files.
 pub fn write_json<T: Serialize>(path: &Path, value: &T) -> Result<(), String> {
+    use std::io::{ErrorKind, Write};
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("mkdir {:?}: {e}", parent))?;
     }
     let raw = serde_json::to_string_pretty(value).map_err(|e| e.to_string())?;
-    // Écriture atomique : fichier temporaire puis rename, pour ne jamais
-    // laisser un JSON tronqué en cas de crash pendant l'écriture.
-    let tmp = path.with_extension("tmp");
-    fs::write(&tmp, raw).map_err(|e| format!("ecriture {:?}: {e}", tmp))?;
-    fs::rename(&tmp, path).map_err(|e| format!("rename vers {:?}: {e}", path))?;
-    Ok(())
+    for _ in 0..32 {
+        let nonce = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
+        let tmp = path.with_extension(format!("gd-{}-{nonce}.tmp", std::process::id()));
+        let mut file = match fs::OpenOptions::new().write(true).create_new(true).open(&tmp) {
+            Ok(file) => file,
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(format!("création {:?}: {e}", tmp)),
+        };
+        let write_result = file.write_all(raw.as_bytes()).and_then(|_| file.sync_all());
+        drop(file);
+        if let Err(e) = write_result {
+            let _ = fs::remove_file(&tmp);
+            return Err(format!("écriture/synchronisation {:?}: {e}", tmp));
+        }
+        if let Err(e) = fs::rename(&tmp, path) {
+            let _ = fs::remove_file(&tmp);
+            return Err(format!("rename vers {:?}: {e}", path));
+        }
+        return Ok(());
+    }
+    Err(format!("Impossible de réserver un fichier temporaire unique pour {:?}", path))
+}
+
+#[cfg(test)]
+mod persistence_tests {
+    use super::*;
+    #[test]
+    fn notification_channels_survive_native_config_roundtrip() {
+        let mut legacy = serde_json::to_value(AppConfig::default()).unwrap();
+        let obj = legacy.as_object_mut().unwrap();
+        for field in ["notifierFinSessionWindows", "notifierSuccesWindows", "notifierMiseAJourInterne", "notifierMiseAJourWindows"] { obj.remove(field); }
+        obj.insert("notifierFinSession".into(), serde_json::json!(false));
+        let old: AppConfig = serde_json::from_value(legacy).unwrap();
+        assert!(!old.notifier_fin_session);
+        assert_eq!(old.notifier_fin_session_windows, None);
+        let mut current = old;
+        current.notifier_fin_session_windows = Some(true);
+        current.notifier_succes_windows = Some(false);
+        current.notifier_mise_a_jour_interne = Some(false);
+        current.notifier_mise_a_jour_windows = Some(true);
+        let loaded: AppConfig = serde_json::from_value(serde_json::to_value(&current).unwrap()).unwrap();
+        assert!(!loaded.notifier_fin_session);
+        assert_eq!(loaded.notifier_fin_session_windows, Some(true));
+        assert_eq!(loaded.notifier_succes_windows, Some(false));
+        assert_eq!(loaded.notifier_mise_a_jour_interne, Some(false));
+        assert_eq!(loaded.notifier_mise_a_jour_windows, Some(true));
+    }
+    #[test]
+    fn synced_json_replaces_previous_without_leaving_temp() {
+        let dir = std::env::temp_dir().join(format!("gamedraw-json-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.json");
+        write_json(&path, &serde_json::json!({"value": 1})).unwrap();
+        write_json(&path, &serde_json::json!({"value": 2})).unwrap();
+        let saved: serde_json::Value = read_json_or_default(&path).unwrap();
+        assert_eq!(saved["value"], 2);
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        // Force a rename failure: the destination is a directory. Only our temporary file is cleaned.
+        let blocked = dir.join("blocked.json");
+        fs::create_dir(&blocked).unwrap();
+        assert!(write_json(&blocked, &serde_json::json!({"value": 3})).is_err());
+        assert!(blocked.is_dir());
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
+        fs::remove_dir_all(&dir).unwrap();
+    }
 }
 
 // --- Chemins -----------------------------------------------------------------

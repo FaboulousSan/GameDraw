@@ -1,4 +1,5 @@
 import type { ThemeName } from "./types";
+import { themeSweep } from "./theme-motion.mjs";
 
 // Jetons de couleur repris tel quels du script PowerShell ($themes, lignes
 // ~667-746 de Tirage-Jeux.ps1) pour garantir une parité visuelle exacte.
@@ -221,11 +222,15 @@ export const THEMES: Record<ThemeName, ThemeTokens> = {
   },
 };
 
+let appliedTheme: ThemeName | undefined;
 /** Applique un thème comme custom properties CSS sur :root. */
 export function applyTheme(name: ThemeName): void {
   const t = THEMES[name] ?? THEMES.catppuccin;
   const root = document.documentElement.style;
   root.setProperty("--accent", t.accent);
+  const foreground = accentForeground(t.accent);
+  root.setProperty("--on-accent", foreground);
+  root.setProperty("--glossy-tint", foreground === "#000000" ? "#ffffff" : "#000000");
   root.setProperty("--success", t.success);
   root.setProperty("--bg", t.bg);
   root.setProperty("--card", t.card);
@@ -237,6 +242,10 @@ export function applyTheme(name: ThemeName): void {
   root.setProperty("--warning", t.warning);
   root.setProperty("--text", t.text);
   root.setProperty("--glow", t.glow);
+  for (const [key, value] of Object.entries(themePresentation(t))) root.setProperty(`--studio-${key}`, value);
+  const changed = appliedTheme !== undefined && appliedTheme !== name;
+  appliedTheme = name;
+  if (changed) themeSweep(document, t.accent);
 }
 
 /**
@@ -244,12 +253,60 @@ export function applyTheme(name: ThemeName): void {
  * d'une couleur de fond — reprend le seuil ~0.55 utilisé côté PowerShell
  * pour les badges de statut à couleur libre.
  */
-export function contrastText(hexBg: string): "#000000" | "#FFFFFF" {
+function relativeLuminance(hexBg: string): number {
   const hex = hexBg.replace("#", "");
   const r = parseInt(hex.substring(0, 2), 16) / 255;
   const g = parseInt(hex.substring(2, 4), 16) / 255;
   const b = parseInt(hex.substring(4, 6), 16) / 255;
   const lin = (c: number) => (c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4));
   const luminance = 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
-  return luminance > 0.55 ? "#000000" : "#FFFFFF";
+  return luminance;
+}
+
+export function contrastText(hexBg: string): "#000000" | "#FFFFFF" {
+  return relativeLuminance(hexBg) > 0.55 ? "#000000" : "#FFFFFF";
+}
+
+export function accentForeground(hexBg: string): "#000000" | "#FFFFFF" {
+  return relativeLuminance(hexBg) >= Math.sqrt(0.0525) - 0.05 ? "#000000" : "#FFFFFF";
+}
+
+// T5B: presentation-only roles. Original palette and persisted theme IDs stay intact.
+export function mixHex(a: string, b: string, fraction: number): string {
+  return "#" + [1, 3, 5].map(i => Math.round(parseInt(a.slice(i, i + 2), 16) * (1 - fraction) + parseInt(b.slice(i, i + 2), 16) * fraction).toString(16).padStart(2, "0")).join("");
+}
+export function contrastRatio(a: string, b: string): number {
+  const x = relativeLuminance(a), y = relativeLuminance(b);
+  return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+}
+function readableInk(base: string, surfaces: string[], threshold = 4.5): string {
+  const minimum = (ink: string) => Math.min(...surfaces.map(bg => contrastRatio(ink, bg)));
+  if (minimum(base) >= threshold) return base;
+  const target = minimum("#FFFFFF") > minimum("#000000") ? "#FFFFFF" : "#000000";
+  for (let i = 1; i <= 100; i++) {
+    const ink = mixHex(base, target, i / 100);
+    if (minimum(ink) >= threshold) return ink;
+  }
+  return target;
+}
+export function themePresentation(t: ThemeTokens) {
+  const light = relativeLuminance(t.bg) > 0.5;
+  const top = mixHex(t.card, "#FFFFFF", light ? 0.70 : 0.045);
+  const bottom = mixHex(t.card, t.bg, 0.24);
+  const surfaces = [t.bg, t.card, t.input, top, bottom];
+  return {
+    top, bottom,
+    ink: readableInk(t.accent, surfaces),
+    muted: readableInk(t.muted, surfaces),
+    text: readableInk(t.text, surfaces),
+    outline: readableInk(t.accent, surfaces, 3),
+    "danger-ink": readableInk(t.danger, surfaces),
+    "on-danger": accentForeground(t.danger),
+    shadow: light ? "#172a4814" : "#00000029",
+  };
+}
+export function themePreviewStyle(name: ThemeName): string {
+  const t = THEMES[name];
+  return Object.entries({ bg:t.bg, card:t.card, input:t.input, accent:t.accent, on:accentForeground(t.accent), ...themePresentation(t) })
+    .map(([key,value]) => `--preview-${key}:${value}`).join(";");
 }

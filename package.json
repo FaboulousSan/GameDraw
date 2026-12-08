@@ -1,15 +1,21 @@
 {
   "name": "gamedraw-tauri",
   "private": true,
-  "version": "1.0.7",
+  "version": "1.0.8",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
     "tauri": "tauri",
-    "test": "vitest run --config vitest.config.ts",
-    "check": "svelte-check --tsconfig ./tsconfig.json"
+    "test": "npm run test:vitest && npm run test:node",
+    "test:vitest": "vitest run --config vitest.config.ts",
+    "test:node": "node --test tools/collect-windows-release.test.mjs tools/verify-cover-persistence.test.mjs",
+    "check": "svelte-check --tsconfig ./tsconfig.json",
+    "prepare:tauri212": "node tools/prepare-tauri212.mjs",
+    "qualify:windows": "node tools/qualify-windows-build.mjs",
+    "qualify:pair": "node tools/qualify-windows-pair.mjs",
+    "test:regression": "node tools/run-regression.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "2.11.1",

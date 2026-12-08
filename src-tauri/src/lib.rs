@@ -3,14 +3,76 @@ mod data;
 mod cover_utils;
 mod library_archive;
 mod steam_assets;
+mod steamgriddb_public;
 mod github_updates;
+mod persistence_guard;
+mod update_receipt;
+mod draw_transaction;
+mod recovery_center;
+mod windows_notifications;
 
 use data::{AppConfig, Badges, DrawSession, GameLibrary, Historique, Platform};
 use std::path::PathBuf;
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager, WindowEvent};
 
 fn data_dir(app: &AppHandle) -> Result<PathBuf, String> {
     app.path().app_data_dir().map_err(|e| e.to_string())
+}
+
+// The process lease is acquired before recovery; the gate covers native data commands.
+fn data_operation(app: &AppHandle) -> Result<persistence_guard::OperationGuard, String> {
+    app.state::<persistence_guard::OperationGate>().enter()
+}
+fn exclusive_data_operation(app: &AppHandle) -> Result<persistence_guard::OperationGuard, String> {
+    app.state::<persistence_guard::OperationGate>().exclusive()
+}
+#[tauri::command]
+fn native_persistence_status(app: AppHandle) -> Result<persistence_guard::NativeStatus, String> {
+    // Snapshot only, not an installation permit.
+    app.state::<persistence_guard::OperationGate>().status()
+}
+
+// T2C5: lease spans multiple IPC commands, including intervals between image and JSON.
+#[tauri::command]
+fn begin_composite_operation(app: AppHandle) -> Result<(), String> {
+    app.state::<persistence_guard::CompositeLease>().begin(&app.state::<persistence_guard::OperationGate>())
+}
+#[tauri::command]
+fn end_composite_operation(app: AppHandle) -> Result<(), String> {
+    app.state::<persistence_guard::CompositeLease>().end()
+}
+
+// T2C4: acquire an exclusive reservation, not merely a status snapshot.
+fn reserve_update_handoff(app: &AppHandle) -> Result<persistence_guard::OperationGuard, String> {
+    let guard = exclusive_data_operation(app)?;
+    let dir = data_dir(app)?;
+    // Use the no-follow recovery check also used after a failed restore.
+    if !backup_restore::can_resume(&dir)? { return Err("Données ou récupération à vérifier avant mise à jour.".into()); }
+    let session: DrawSession = data::read_json_or_default(&data::session_path(&dir))?;
+    if let Some(end) = session.ends_at {
+        let end = chrono::DateTime::parse_from_rfc3339(&end).map_err(|_| "Date de session invalide ; vérifier les données.")?;
+        if end > chrono::Utc::now() { return Err("Session de jeu active : attendre sa fin.".into()); }
+    }
+    Ok(guard)
+}
+#[tauri::command]
+fn probe_update_handoff(app: AppHandle) -> Result<(), String> {
+    let _reservation = reserve_update_handoff(&app)?;
+    Ok(()) // rehearsal only; reservation released on return
+}
+
+// Read-only observation. No execution, no periodic check, no success claim.
+#[tauri::command]
+async fn last_update_observation(app: AppHandle) -> Result<Option<update_receipt::Observation>, String> {
+    let operation = data_operation(&app)?;
+    let root = data_dir(&app)?;
+    let current_version = app.package_info().version.to_string();
+    let edition = github_updates::update_runtime_edition().to_owned();
+    let exe = std::env::current_exe().ok();
+    tauri::async_runtime::spawn_blocking(move || {
+        let _operation = operation;
+        Ok::<_, String>(update_receipt::read(&root)?.map(|receipt| update_receipt::observe(receipt, current_version, edition, exe.as_deref())))
+    }).await.map_err(|e| e.to_string())?
 }
 
 /// Journalise le résultat d'une commande dans error.log s'il s'agit d'une
@@ -19,46 +81,56 @@ fn data_dir(app: &AppHandle) -> Result<PathBuf, String> {
 /// commande d'origine pour autant.
 fn logged<T>(app: &AppHandle, label: &str, result: Result<T, String>) -> Result<T, String> {
     if let Err(ref e) = result {
-        if let Ok(dir) = data_dir(app) {
-            let _ = data::append_error_log(&dir, &format!("[{label}] {e}"));
-        }
+        // Logging must not recreate the root while a restore is moving it.
+        if let Ok(_log_operation) = data_operation(app) {
+            if let Ok(dir) = data_dir(app) {
+                let _ = data::append_error_log(&dir, &format!("[{label}] {e}"));
+            }
+        } else { eprintln!("[GameDraw] [{label}] {e}"); }
     }
     result
 }
 
 #[tauri::command]
 fn config_exists(app: AppHandle) -> Result<bool, String> {
+    let _operation = data_operation(&app)?;
     let dir = data_dir(&app)?;
     Ok(data::config_path(&dir).exists())
 }
 
 #[tauri::command]
 fn load_config(app: AppHandle) -> Result<AppConfig, String> {
+    let _operation = data_operation(&app)?;
     let dir = data_dir(&app)?;
     logged(&app, "load_config", data::read_json_or_default(&data::config_path(&dir)))
 }
 
 #[tauri::command]
 fn save_config(app: AppHandle, config: AppConfig) -> Result<(), String> {
+    let _operation = data_operation(&app)?;
     let dir = data_dir(&app)?;
     logged(&app, "save_config", data::write_json(&data::config_path(&dir), &config))
 }
 
 #[tauri::command]
 fn list_platforms(app: AppHandle) -> Result<Vec<Platform>, String> {
+    let _operation = data_operation(&app)?;
     let dir = data_dir(&app)?;
     logged(&app, "list_platforms", data::read_json_or_default(&data::platforms_path(&dir)))
 }
 
 #[tauri::command]
 fn save_platforms(app: AppHandle, platforms: Vec<Platform>) -> Result<(), String> {
+    let _operation = data_operation(&app)?;
     let dir = data_dir(&app)?;
     logged(&app, "save_platforms", data::write_json(&data::platforms_path(&dir), &platforms))
 }
 
 #[tauri::command]
 fn load_games(app: AppHandle, platform_id: String) -> Result<GameLibrary, String> {
+    let _operation = data_operation(&app)?;
     let dir = data_dir(&app)?;
+    cover_utils::safe_id(&platform_id)?;
     let path = data::games_path(&dir, &platform_id);
     if !path.exists() {
         return Ok(GameLibrary {
@@ -72,43 +144,72 @@ fn load_games(app: AppHandle, platform_id: String) -> Result<GameLibrary, String
 
 #[tauri::command]
 fn save_games(app: AppHandle, library: GameLibrary) -> Result<(), String> {
+    let _operation = data_operation(&app)?;
     let dir = data_dir(&app)?;
+    cover_utils::safe_id(&library.platform_id)?;
     let path = data::games_path(&dir, &library.platform_id);
     logged(&app, "save_games", data::write_json(&path, &library))
 }
 
+// One native transaction, no other data operation may interleave.
+#[tauri::command]
+async fn commit_draw(app: AppHandle, transaction: draw_transaction::DrawTransaction) -> Result<(), String> {
+    let reservation = exclusive_data_operation(&app)?;
+    let root = data_dir(&app)?;
+    transaction.validate()?;
+    // Keep the reservation alive across disk syncs, off the UI thread.
+    tauri::async_runtime::spawn_blocking(move || {
+        if let Err(error) = draw_transaction::commit(&root, &transaction) {
+            // If a committed journal may exist, prevent all subsequent access by
+            // this renderer. Startup recovery owns the next attempt.
+            if !matches!(draw_transaction::pending(&root), Ok(false)) {
+                reservation.seal()?;
+                return Err(format!("Tirage à récupérer : ferme et redémarre GameDraw. {error}"));
+            }
+            return Err(error);
+        }
+        Ok(())
+    }).await.map_err(|e| format!("Tâche de tirage interrompue : {e}"))?
+}
+
 #[tauri::command]
 fn load_session(app: AppHandle) -> Result<DrawSession, String> {
+    let _operation = data_operation(&app)?;
     let dir = data_dir(&app)?;
     logged(&app, "load_session", data::read_json_or_default(&data::session_path(&dir)))
 }
 
 #[tauri::command]
 fn save_session(app: AppHandle, session: DrawSession) -> Result<(), String> {
+    let _operation = data_operation(&app)?;
     let dir = data_dir(&app)?;
     logged(&app, "save_session", data::write_json(&data::session_path(&dir), &session))
 }
 
 #[tauri::command]
 fn load_historique(app: AppHandle) -> Result<Historique, String> {
+    let _operation = data_operation(&app)?;
     let dir = data_dir(&app)?;
     logged(&app, "load_historique", data::read_json_or_default(&data::historique_path(&dir)))
 }
 
 #[tauri::command]
 fn save_historique(app: AppHandle, historique: Historique) -> Result<(), String> {
+    let _operation = data_operation(&app)?;
     let dir = data_dir(&app)?;
     logged(&app, "save_historique", data::write_json(&data::historique_path(&dir), &historique))
 }
 
 #[tauri::command]
 fn load_badges(app: AppHandle) -> Result<Badges, String> {
+    let _operation = data_operation(&app)?;
     let dir = data_dir(&app)?;
     logged(&app, "load_badges", data::read_json_or_default(&data::badges_path(&dir)))
 }
 
 #[tauri::command]
 fn save_badges(app: AppHandle, badges: Badges) -> Result<(), String> {
+    let _operation = data_operation(&app)?;
     let dir = data_dir(&app)?;
     logged(&app, "save_badges", data::write_json(&data::badges_path(&dir), &badges))
 }
@@ -118,6 +219,7 @@ fn save_badges(app: AppHandle, badges: Badges) -> Result<(), String> {
 /// distinct pour les repérer à la lecture.
 #[tauri::command]
 fn log_error(app: AppHandle, message: String) -> Result<(), String> {
+    let Ok(_operation) = data_operation(&app) else { return Ok(()); };
     let dir = data_dir(&app)?;
     data::append_error_log(&dir, &format!("[frontend] {message}"))
 }
@@ -449,6 +551,7 @@ mod steamgriddb_hf5_tests {
 /// Les chemins générés changent à chaque mise à jour pour contourner le cache WebView2.
 #[tauri::command]
 async fn download_cover(app: AppHandle, platform_id: String, game_id: String, url: String) -> Result<String, String> {
+    let _operation = data_operation(&app)?;
     let result: Result<String, String> = async {
         cover_utils::safe_id(&platform_id)?;
         cover_utils::safe_id(&game_id)?;
@@ -479,8 +582,7 @@ async fn download_cover(app: AppHandle, platform_id: String, game_id: String, ur
             bytes.extend_from_slice(&chunk);
         }
         let dir = data_dir(&app)?;
-        let images = data::images_dir(&dir, &platform_id);
-        cover_utils::store_image(&images, &game_id, &bytes)
+        cover_utils::store_managed_image(&dir, &platform_id, &game_id, &bytes)
     }.await;
     logged(&app, "download_cover", result)
 }
@@ -528,6 +630,7 @@ async fn steam_asset_urls(app_id: i64) -> Vec<String> {
 /// horizontal ne remplace le portrait que si aucune jaquette portrait n'existe.
 #[tauri::command]
 async fn download_steam_cover(app: AppHandle, platform_id: String, game_id: String, steam_app_id: i64) -> Result<String, String> {
+    let _operation = data_operation(&app)?;
     cover_utils::safe_id(&platform_id)?;
     cover_utils::safe_id(&game_id)?;
     if steam_app_id <= 0 { return Err("Identifiant Steam invalide.".into()); }
@@ -552,6 +655,7 @@ async fn download_steam_cover(app: AppHandle, platform_id: String, game_id: Stri
 /// Import local : même validation de format, mêmes chemins et même politique de cache.
 #[tauri::command]
 fn save_local_cover(app: AppHandle, platform_id: String, game_id: String, source_path: String) -> Result<String, String> {
+    let _operation = data_operation(&app)?;
     let result: Result<String, String> = (|| {
         cover_utils::safe_id(&platform_id)?;
         cover_utils::safe_id(&game_id)?;
@@ -560,7 +664,7 @@ fn save_local_cover(app: AppHandle, platform_id: String, game_id: String, source
         if size > cover_utils::MAX_COVER_BYTES as u64 { return Err("Image trop volumineuse (limite 15 Mio).".into()); }
         let bytes = std::fs::read(source).map_err(|e| format!("Lecture de l'image locale: {e}"))?;
         let dir = data_dir(&app)?;
-        cover_utils::store_image(&data::images_dir(&dir, &platform_id), &game_id, &bytes)
+        cover_utils::store_managed_image(&dir, &platform_id, &game_id, &bytes)
     })();
     logged(&app, "save_local_cover", result)
 }
@@ -570,6 +674,7 @@ fn save_local_cover(app: AppHandle, platform_id: String, game_id: String, source
 /// cette commande reçoit des octets PNG/JPEG/WEBP/GIF et applique la même validation locale.
 #[tauri::command]
 fn save_clipboard_cover(app: AppHandle, platform_id: String, game_id: String, image_base64: String) -> Result<String, String> {
+    let _operation = data_operation(&app)?;
     use base64::Engine as _;
     let result: Result<String, String> = (|| {
         cover_utils::safe_id(&platform_id)?;
@@ -584,7 +689,7 @@ fn save_clipboard_cover(app: AppHandle, platform_id: String, game_id: String, im
             return Err("Image du presse-papiers trop volumineuse.".into());
         }
         let dir = data_dir(&app)?;
-        cover_utils::store_image(&data::images_dir(&dir, &platform_id), &game_id, &bytes)
+        cover_utils::store_managed_image(&dir, &platform_id, &game_id, &bytes)
     })();
     logged(&app, "save_clipboard_cover", result)
 }
@@ -593,6 +698,7 @@ fn save_clipboard_cover(app: AppHandle, platform_id: String, game_id: String, im
 /// N'accepte que des fichiers contenus dans le dossier GameDraw ; aucun chemin arbitraire.
 #[tauri::command]
 fn read_cover_data_url(app: AppHandle, path: String) -> Result<String, String> {
+    let _operation = data_operation(&app)?;
     use base64::Engine as _;
     let result: Result<String, String> = (|| {
         let dir = std::fs::canonicalize(data_dir(&app)?).map_err(|e| format!("Données GameDraw introuvables: {e}"))?;
@@ -693,58 +799,43 @@ async fn steam_owned_games(app: AppHandle, api_key: String, steam_id: String) ->
 /// jamais des chemins absolus qui n'auraient aucun sens sur un autre PC) +
 /// `covers/<id>.<ext>` pour chaque jaquette référencée.
 #[tauri::command]
-fn export_library_zip(app: AppHandle, platform_id: String, dest_path: String) -> Result<(), String> {
-    let result: Result<(), String> = (|| {
-        use std::io::Write;
-        let dir = data_dir(&app)?;
-        let library: GameLibrary = data::read_json_or_default(&data::games_path(&dir, &platform_id))?;
-
-        let file = std::fs::File::create(&dest_path).map_err(|e| format!("création {dest_path}: {e}"))?;
-        let mut zip = zip::ZipWriter::new(file);
-        let options: zip::write::FileOptions<()> =
-            zip::write::FileOptions::default().compression_method(zip::CompressionMethod::Deflated);
-
-        let mut export_jeux = library.jeux.clone();
-        for jeu in export_jeux.iter_mut() {
-            if let Some(cover_path) = &jeu.cover {
-                let src = std::path::Path::new(cover_path);
-                if src.exists() {
-                    let ext = src.extension().and_then(|e| e.to_str()).unwrap_or("jpg");
-                    let rel = format!("covers/{}.{}", jeu.id, ext);
-                    let bytes = std::fs::read(src).map_err(|e| format!("lecture jaquette {src:?}: {e}"))?;
-                    zip.start_file(&rel, options.clone()).map_err(|e| e.to_string())?;
-                    zip.write_all(&bytes).map_err(|e| e.to_string())?;
-                    jeu.cover = Some(rel);
-                } else {
-                    jeu.cover = None;
-                }
-            }
-        }
-
-        let export_library = GameLibrary { schema_version: library.schema_version, platform_id, jeux: export_jeux };
-        let json = serde_json::to_string_pretty(&export_library).map_err(|e| e.to_string())?;
-        zip.start_file("games.json", options.clone()).map_err(|e| e.to_string())?;
-        zip.write_all(json.as_bytes()).map_err(|e| e.to_string())?;
-        zip.finish().map_err(|e| e.to_string())?;
-        Ok(())
-    })();
+async fn export_library_zip(app: AppHandle, platform_id: String, dest_path: String) -> Result<(), String> {
+    let operation = exclusive_data_operation(&app)?;
+    let dir = data_dir(&app)?;
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let _operation = operation;
+        library_archive::export_library(&dir, &platform_id, std::path::Path::new(&dest_path))
+    }).await.map_err(|e| format!("Export ZIP interrompu : {e}"))?;
     logged(&app, "export_library_zip", result)
 }
 
-/// Importe une archive .zip exportée par GameDraw dans la plateforme cible.
-/// Génère de NOUVEAUX identifiants pour chaque jeu importé (jamais de
-/// collision possible avec la bibliothèque cible) et copie les jaquettes de
-/// l'archive vers le dossier de données sous ces nouveaux identifiants.
-/// Retourne les jeux importés — c'est le frontend qui les fusionne avec la
-/// bibliothèque cible (dédoublonnage par nom déjà en place, cf. library.ts).
+/// Import ZIP : fusion et commit dans une seule opération native exclusive.
+#[derive(serde::Serialize)]
+#[serde(tag = "status", rename_all = "camelCase")]
+enum LibraryImportOutcome {
+    Committed { result: library_archive::ImportResult },
+    Rejected { message: String },
+}
 #[tauri::command]
-async fn import_library_zip(app: AppHandle, platform_id: String, source_path: String) -> Result<GameLibrary, String> {
+async fn import_library_zip(app: AppHandle, platform_id: String, source_path: String) -> Result<LibraryImportOutcome, String> {
+    let operation = match exclusive_data_operation(&app) {
+        Ok(guard) => guard,
+        Err(message) => return Ok(LibraryImportOutcome::Rejected { message }),
+    };
     let dir = data_dir(&app)?;
-    // Préparation, validation et copie de jaquettes sur thread bloquant dédié.
     let result = tauri::async_runtime::spawn_blocking(move || {
-        library_archive::import_library(&dir, &platform_id, std::path::Path::new(&source_path))
+        let _operation = operation;
+        let result = library_archive::import_library(&dir, &platform_id, std::path::Path::new(&source_path));
+        if matches!(&result, Err(library_archive::ImportFailure::Uncertain(_))) {
+            _operation.seal().map_err(library_archive::ImportFailure::Uncertain)?;
+        }
+        result
     }).await.map_err(|e| format!("Import ZIP interrompu : {e}"))?;
-    logged(&app, "import_library_zip", result)
+    match result {
+        Ok(result) => Ok(LibraryImportOutcome::Committed { result }),
+        Err(library_archive::ImportFailure::Rejected(message)) => Ok(LibraryImportOutcome::Rejected { message }),
+        Err(library_archive::ImportFailure::Uncertain(message)) => Err(message),
+    }
 }
 
 // --- Sauvegarde / restauration complète (Options > Données) — suite Phase 7 -
@@ -765,6 +856,9 @@ async fn import_library_zip(app: AppHandle, platform_id: String, source_path: St
 /// invalide en mémoire pour le reste de la session.
 #[tauri::command]
 fn effacer_toutes_donnees(app: AppHandle) -> Result<(), String> {
+    let operation = exclusive_data_operation(&app)?;
+    // Reset may fail after partially removing data: seal before any deletion.
+    operation.seal()?;
     let dir = data_dir(&app)?;
     let result: Result<(), String> = (|| {
         let entries = std::fs::read_dir(&dir).map_err(|e| format!("lecture du dossier : {e}"))?;
@@ -787,48 +881,26 @@ fn effacer_toutes_donnees(app: AppHandle) -> Result<(), String> {
     logged(&app, "effacer_toutes_donnees", result)
 }
 
-/// `password` optionnel : si renseigné, chaque fichier est chiffré en
-/// AES-256 (crate feature `aes-crypto`). ⚠️ API vérifiée contre la doc
-/// officielle du crate `zip`, mais pas contre notre version exacte figée
-/// (impossible de compiler ici) — à confirmer en ouvrant l'archive
-/// exportée avec un outil zip normal et en vérifiant qu'il demande bien le
-/// mot de passe avant de s'y fier pour des données sensibles.
+/// Export cohérent et vérifié hors AppData, sans écrasement de sauvegarde.
+// Read-only diagnostic after queued writes settle; no caller-supplied path.
 #[tauri::command]
-fn export_backup(app: AppHandle, dest_path: String, password: Option<String>) -> Result<(), String> {
-    let result: Result<(), String> = (|| {
-        use std::io::Write;
-        let dir = data_dir(&app)?;
-        std::fs::create_dir_all(&dir).map_err(|e| format!("mkdir {dir:?}: {e}"))?;
+async fn inspect_library_recovery(app: AppHandle) -> Result<recovery_center::Report, String> {
+    let operation = exclusive_data_operation(&app)?;
+    let root = data_dir(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let _operation = operation;
+        recovery_center::inspect(&root)
+    }).await.map_err(|e| e.to_string())?
+}
 
-        let file = std::fs::File::create(&dest_path).map_err(|e| format!("création {dest_path}: {e}"))?;
-        let mut zip = zip::ZipWriter::new(file);
-        let base_options: zip::write::FileOptions<()> =
-            zip::write::FileOptions::default().compression_method(zip::CompressionMethod::Deflated);
-        let mot_de_passe = password.filter(|p| !p.trim().is_empty());
-
-        for entry in walkdir::WalkDir::new(&dir).into_iter().filter_map(|e| e.ok()) {
-            let path = entry.path();
-            let rel = path.strip_prefix(&dir).map_err(|e| e.to_string())?;
-            if rel.as_os_str().is_empty() {
-                continue; // la racine elle-même, rien à ajouter
-            }
-            // Le format zip attend des séparateurs '/' même sur Windows.
-            let rel_str = rel.to_string_lossy().replace('\\', "/");
-            if path.is_dir() {
-                zip.add_directory(format!("{rel_str}/"), base_options.clone()).map_err(|e| e.to_string())?;
-            } else {
-                let options = match &mot_de_passe {
-                    Some(pw) => base_options.clone().with_aes_encryption(zip::AesMode::Aes256, pw),
-                    None => base_options.clone(),
-                };
-                zip.start_file(&rel_str, options).map_err(|e| e.to_string())?;
-                let bytes = std::fs::read(path).map_err(|e| format!("lecture {path:?}: {e}"))?;
-                zip.write_all(&bytes).map_err(|e| e.to_string())?;
-            }
-        }
-        zip.finish().map_err(|e| e.to_string())?;
-        Ok(())
-    })();
+#[tauri::command]
+async fn export_backup(app: AppHandle, dest_path: String, password: Option<String>) -> Result<(), String> {
+    let operation = exclusive_data_operation(&app)?;
+    let dir = data_dir(&app)?;
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let _operation = operation;
+        backup_restore::export_backup(&dir, std::path::Path::new(&dest_path), password.as_deref())
+    }).await.map_err(|e| format!("Tâche de sauvegarde interrompue : {e}"))?;
     logged(&app, "export_backup", result)
 }
 
@@ -837,22 +909,84 @@ fn export_backup(app: AppHandle, dest_path: String, password: Option<String>) ->
 /// permettre une récupération même après réussite. Redémarrer après succès.
 #[tauri::command]
 async fn import_backup(app: AppHandle, source_path: String, password: Option<String>) -> Result<String, String> {
+    let operation = exclusive_data_operation(&app)?;
     let dir = data_dir(&app)?;
     // Extraire plusieurs Gio ne doit pas bloquer le thread WebView2.
     let result: Result<String, String> = tauri::async_runtime::spawn_blocking(move || {
-        let recovery = backup_restore::import_backup(&dir, std::path::Path::new(&source_path), password.as_deref())?;
+        let result = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(||
+            backup_restore::import_backup(&dir, std::path::Path::new(&source_path), password.as_deref()))) {
+            Ok(result) => result,
+            Err(_) => {
+                operation.seal()?;
+                return Err("Restauration interrompue : redémarrage nécessaire, données de récupération conservées.".into());
+            }
+        };
+        // If a recovery marker remains, even a failed restore is potentially partial.
+        if result.is_ok() || !backup_restore::can_resume(&dir).unwrap_or(false) {
+            operation.seal()?;
+        }
+        let recovery = result?;
         Ok(recovery.map(|path| format!("Anciennes données conservées : {}", path.display()))
             .unwrap_or_else(|| "Aucune donnée précédente à protéger".into()))
     }).await.map_err(|e| format!("Tâche de restauration interrompue : {e}"))?;
     logged(&app, "import_backup", result)
 }
 
+/// Read-only recovery decision after a failed/ambiguous restore IPC. The
+/// exclusive guard ensures a pending native restore cannot pass the probe.
+#[tauri::command]
+fn can_resume_after_restore_error(app: AppHandle) -> Result<bool, String> {
+    let _operation = exclusive_data_operation(&app)?;
+    let root = data_dir(&app)?;
+    backup_restore::can_resume(&root)
+}
+
 /// Une fenêtre configurée pour le tray peut intercepter Window.close().
 /// Après une restauration validée, quitter vraiment le processus évite
 /// qu'une ancienne session réécrive les nouvelles données sur disque.
 #[tauri::command]
-fn quitter_apres_restauration(app: AppHandle) {
+fn quitter_apres_restauration(app: AppHandle) -> Result<(), String> {
+    let status = app.state::<persistence_guard::OperationGate>().status()?;
+    if !status.sealed || status.active != 0 || status.exclusive {
+        return Err("Aucune récupération terminée ou opération encore active.".into());
+    }
     app.exit(0);
+    Ok(())
+}
+
+/// Only renderer-authorized close requests reach this command. No executable
+/// is launched; the same native gate protects writes and recovery journals.
+#[tauri::command]
+fn finish_window_close(app: AppHandle, quit: bool) -> Result<(), String> {
+    let status = app.state::<persistence_guard::OperationGate>().status()?;
+    if status.sealed {
+        if !quit || status.active != 0 || status.exclusive {
+            return Err("Récupération en cours : fermeture refusée.".into());
+        }
+        // A sealed gate refuses every new data operation. Keep its journal for restart.
+        app.exit(0);
+        return Ok(());
+    }
+    let guard = exclusive_data_operation(&app)?;
+    if !quit && app.tray_by_id(ID_TRAY_GAMEDRAW).is_some() {
+        let window = app.get_webview_window("main").ok_or("Fenêtre principale indisponible.")?;
+        return window.hide().map_err(|e| e.to_string());
+    }
+    guard.seal()?;
+    app.exit(0);
+    Ok(())
+}
+
+fn persistence_guard_startup_message(message: &str) {
+    eprintln!("{message}");
+    #[cfg(windows)]
+    {
+        #[link(name = "user32")]
+        extern "system" { fn MessageBoxW(hwnd: *mut std::ffi::c_void, text: *const u16, caption: *const u16, flags: u32) -> i32; }
+        let text: Vec<u16> = message.encode_utf16().chain(std::iter::once(0)).collect();
+        let title: Vec<u16> = "GameDraw".encode_utf16().chain(std::iter::once(0)).collect();
+        unsafe { MessageBoxW(std::ptr::null_mut(), text.as_ptr(), title.as_ptr(), 0x10); }
+    }
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -863,23 +997,41 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
+            let root = data_dir(app.handle())?;
+            let lease = persistence_guard::InstanceLease::acquire(&root).map_err(|e| {
+                let message = format!("GameDraw : impossible de verrouiller les données. Ferme les autres instances (y compris la barre système) et vérifie les droits.\n{e}");
+                persistence_guard_startup_message(&message);
+                std::io::Error::new(e.kind(), message)
+            })?;
+            app.manage(lease);
+            app.manage(persistence_guard::OperationGate::default());
+            app.manage(persistence_guard::CompositeLease::default());
             // Restaure le dossier précédent si une interruption a eu lieu
             // entre les deux renames de l'import. Aucun écrasement de données.
             if let Ok(dir) = app.handle().path().app_data_dir() {
                 if let Err(e) = backup_restore::recover_if_interrupted(&dir) {
-                    eprintln!("[GameDraw] Récupération après restauration interrompue : {e}");
+                    persistence_guard_startup_message(&format!("GameDraw : récupération après restauration interrompue impossible. Ne supprime pas les copies de récupération.\n{e}"));
                     // Bloquer le démarrage : sinon l'application recréerait
                     // une bibliothèque vierge au-dessus des données déplacées.
                     return Err(Box::<dyn std::error::Error>::from(std::io::Error::new(
                         std::io::ErrorKind::Other, e)));
                 }
             }
+            // The instance lease is still held; no renderer has read data yet.
+            if let Err(e) = draw_transaction::recover(&root) {
+                let message = format!("GameDraw : récupération du tirage impossible. Journal conservé ; ne pas effacer les données.\n{e}");
+                persistence_guard_startup_message(&message);
+                return Err(Box::<dyn std::error::Error>::from(std::io::Error::new(std::io::ErrorKind::Other, message)));
+            }
             // Hook de panic Rust : capture les panics natives (pas seulement
             // les erreurs métier retournées en Result) dans error.log, avec
             // le chemin du dossier de données figé une fois au démarrage.
             if let Ok(dir) = app.handle().path().app_data_dir() {
+                let gate = app.state::<persistence_guard::OperationGate>().inner().clone();
                 std::panic::set_hook(Box::new(move |info| {
-                    let _ = data::append_error_log(&dir, &format!("[panic] {info}"));
+                    if let Ok(_operation) = gate.enter() {
+                        let _ = data::append_error_log(&dir, &format!("[panic] {info}"));
+                    } else { eprintln!("[GameDraw] [panic] {info}"); }
                 }));
             }
 
@@ -915,7 +1067,7 @@ pub fn run() {
             // Si la configuration choisit la sombre, elle s'applique aussi
             // immediatement au demarrage, sans flash d'une ancienne icone.
             if let Some(w) = app.get_webview_window("main") {
-                if let Err(e) = w.set_icon(image_icone_fenetre(&config.icone_fenetre)?) {
+                if let Err(e) = image_icone_fenetre(&config.icone_fenetre).and_then(|icon| w.set_icon(icon).map_err(|e| e.to_string())) {
                     let _ = data::append_error_log(&dir, &format!("[setup] icone de fenetre : {e}"));
                 }
             }
@@ -924,7 +1076,6 @@ pub fn run() {
                 use tauri::{
                     menu::{MenuBuilder, MenuItemBuilder},
                     tray::TrayIconBuilder,
-                    WindowEvent,
                 };
 
                 // Ne PAS paniquer si l'icône par défaut est indisponible — la
@@ -934,6 +1085,7 @@ pub fn run() {
                     .ok()
                     .or_else(|| app.default_window_icon().cloned())
                 {
+                    let tray_result: tauri::Result<()> = (|| {
                     let ouvrir = MenuItemBuilder::with_id("ouvrir", "Ouvrir").build(app)?;
                     let quitter = MenuItemBuilder::with_id("quitter", "Quitter").build(app)?;
                     let menu = MenuBuilder::new(app).items(&[&ouvrir, &quitter]).build()?;
@@ -949,7 +1101,16 @@ pub fn run() {
                                     let _ = w.set_focus();
                                 }
                             }
-                            "quitter" => app.exit(0),
+                            "quitter" => {
+                                // The renderer also owns pending writes not yet submitted to Rust.
+                                if let Some(w) = app.get_webview_window("main") {
+                                    let _ = w.show();
+                                    let _ = w.set_focus();
+                                }
+                                if let Err(e) = app.emit("gamedraw:close-request", true) {
+                                    persistence_guard_startup_message(&format!("Fermeture impossible : {e}"));
+                                }
+                            },
                             _ => {}
                         })
                         .on_tray_icon_event(|tray, event| {
@@ -967,14 +1128,10 @@ pub fn run() {
                             }
                         })
                         .build(app)?;
-
-                    // La croix réduit dans la barre système au lieu de quitter.
-                    if let Some(w) = app.get_webview_window("main") {
-                        w.on_window_event(move |event| {
-                            if let WindowEvent::CloseRequested { api, .. } = event {
-                                api.prevent_close();
-                            }
-                        });
+                    Ok(())
+                    })();
+                    if let Err(e) = tray_result {
+                        let _ = data::append_error_log(&dir, &format!("[setup] barre système indisponible : {e}"));
                     }
                 } else {
                     let _ = data::append_error_log(
@@ -986,9 +1143,33 @@ pub fn run() {
 
             Ok(())
         })
+        .on_window_event(|window, event| {
+            if window.label() == "main" {
+                if let WindowEvent::CloseRequested { api, .. } = event {
+                    api.prevent_close();
+                    if let Err(e) = window.app_handle().emit("gamedraw:close-request", false) {
+                        persistence_guard_startup_message(&format!("Fermeture impossible : {e}"));
+                    }
+                }
+            }
+        })
         .invoke_handler(tauri::generate_handler![
+            finish_window_close,
+            windows_notifications::windows_notification_status,
+            windows_notifications::windows_notification_policy,
+            windows_notifications::windows_notification_open_settings,
+            windows_notifications::windows_notification_configure,
+            windows_notifications::windows_notification_send,
+            github_updates::update_executable_path,
+            github_updates::update_runtime_edition,
+            github_updates::github_download_matches,
             github_updates::github_release_check,
             github_updates::github_release_download,
+            native_persistence_status,
+            begin_composite_operation,
+            end_composite_operation,
+            probe_update_handoff,
+            last_update_observation,
             config_exists,
             load_config,
             save_config,
@@ -996,6 +1177,7 @@ pub fn run() {
             save_platforms,
             load_games,
             save_games,
+            commit_draw,
             load_session,
             save_session,
             load_historique,
@@ -1015,13 +1197,16 @@ pub fn run() {
             export_library_zip,
             import_library_zip,
             effacer_toutes_donnees,
+            inspect_library_recovery,
             export_backup,
             import_backup,
+            can_resume_after_restore_error,
             quitter_apres_restauration,
             steam_store_search,
             steamgriddb_search,
             steamgriddb_games,
             steamgriddb_artworks,
+            steamgriddb_public::steamgriddb_public_grid_image,
         ])
         .run(tauri::generate_context!())
         .expect("erreur au lancement de GameDraw");

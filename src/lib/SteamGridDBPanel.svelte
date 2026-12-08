@@ -1,9 +1,10 @@
 <script lang="ts">
+  import { motionEntrance } from "./ui-motion";
   import CoverImage from "./CoverImage.svelte";
   import { onMount } from "svelte";
-  import { api, type SteamGridGame, type SteamGridArtworkPage, type SteamGridFormat, type RawgGame } from "./api";
+  import { api, withComposite, compositeActive, type SteamGridGame, type SteamGridArtworkPage, type SteamGridFormat, type RawgGame } from "./api";
   import { steamPortraitCandidates } from "./steam-cover";
-  import { evaluateSteamGridSearch, hasNextSteamGridPage, steamGridWebSearchUrl, isDirectImageUrl } from "./steamgriddb-search";
+  import { evaluateSteamGridSearch, hasNextSteamGridPage, steamGridWebSearchUrl, isDirectImageUrl, isPublicSteamGridPage } from "./steamgriddb-search";
   import { open } from "@tauri-apps/plugin-dialog";
   import { openUrl } from "@tauri-apps/plugin-opener";
   import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
@@ -17,7 +18,7 @@
     platformId: string;
     gameId: string;
     onClose: () => void;
-    onApplied: (path: string) => void;
+    onApplied: (path: string, target: { gameId: string; platformId: string }) => Promise<void>;
   } = $props();
 
   let query = $state(initialQuery);
@@ -35,6 +36,8 @@
   let selected = $state<SteamGridGame | null>(null);
   let gallery = $state<SteamGridArtworkPage | null>(null);
   let format = $state<SteamGridFormat>("portrait");
+  let source = $state<"steam" | "steamgriddb">("steam");
+  let resolvingPublicPage = $state(false);
   let busy = $state(false);
   let savingId = $state<number | null>(null);
   let failure = $state<string | null>(null);
@@ -48,13 +51,25 @@
   const configured = $derived(evaluateSteamGridSearch({ enabled: config.sourcesCoverActives.steamgriddb, apiKey: config.steamgriddbApiKey, query }));
   const lang = $derived(config.langue);
 
+  function selectSource(next: "steam" | "steamgriddb") {
+    if (source === next || savingId !== null || resolvingPublicPage) return;
+    requestSerial += 1; // invalidate an in-flight response from the previous source
+    busy = false;
+    source = next;
+    games = null; publicGames = null; selected = null; gallery = null; failure = null;
+  }
+
   async function search() {
     if (busy || savingId !== null) return;
     const state = evaluateSteamGridSearch({ enabled: config.sourcesCoverActives.steamgriddb, apiKey: config.steamgriddbApiKey, query });
     if (state === "empty-query" || !query.trim()) return;
     // Sans clé API SteamGridDB, on fournit une recherche directe de jaquettes
     // officielles Steam, tout en gardant l'import manuel SteamGridDB accessible.
-    const publicMode = state === "missing-key" || state === "disabled";
+    const publicMode = source === "steam";
+    if (!publicMode && (state === "missing-key" || state === "disabled")) {
+      await openInsideApp();
+      return;
+    }
     const serial = ++requestSerial;
     busy = true;
     failure = null;
@@ -107,8 +122,11 @@
     failure = null;
     success = null;
     try {
-      const path = await api.downloadCover(platformId, gameId, url);
-      onApplied(path);
+      await withComposite(async () => {
+      const target = { platformId, gameId };
+      const path = await api.downloadCover(target.platformId, target.gameId, url);
+      await onApplied(path, target);
+      });
       applied = true;
       success = tr(lang, "Jaquette enregistrée ! Ferme l’atelier pour revenir à la fiche et retrouver l’image dans ta bibliothèque.", "Cover saved! Close the studio to return to your game and see the image in your library.");
     } catch (e) {
@@ -124,8 +142,11 @@
     failure = null;
     success = null;
     try {
-      const path = await api.downloadSteamCover(platformId, gameId, game.id);
-      onApplied(path);
+      await withComposite(async () => {
+      const target = { platformId, gameId };
+      const path = await api.downloadSteamCover(target.platformId, target.gameId, game.id);
+      await onApplied(path, target);
+      });
       applied = true;
       success = tr(lang,
         "Jaquette officielle Steam enregistrée sans clé API. Elle est conservée localement en qualité native.",
@@ -139,19 +160,39 @@
     if (savingId !== null || busy) return;
     failure = null;
     success = null;
+    savingId = -1;
     try {
+      await withComposite(async () => {
+      const target = { platformId, gameId };
       const selectedFile = await open({ multiple: false, filters: [{ name: "Images", extensions: ["jpg", "jpeg", "png", "webp", "gif"] }] });
       if (typeof selectedFile !== "string") return;
-      savingId = -1;
-      const path = await api.saveLocalCover(platformId, gameId, selectedFile);
-      onApplied(path);
+      const path = await api.saveLocalCover(target.platformId, target.gameId, selectedFile);
+      await onApplied(path, target);
       applied = true;
       success = tr(lang, "Image locale importée avec succès. La jaquette est enregistrée : ferme l’atelier pour la retrouver dans ta fiche et ta bibliothèque.", "Local image saved successfully. Close this studio to see the cover in the game details and library.");
+      });
     } catch (e) {
       failure = `${tr(lang, "Import impossible", "Import failed")}: ${String(e)}`;
     } finally {
       savingId = null;
     }
+  }
+
+  async function resolvePastedPage(value: string) {
+    if (!isPublicSteamGridPage(value) || resolvingPublicPage || busy || savingId !== null) return;
+    resolvingPublicPage = true;
+    failure = null;
+    previewUrl = null;
+    try {
+      const original = await api.steamgriddbPublicGridImage(value.trim());
+      if (pasted.trim() !== value.trim()) return;
+      pasted = original;
+      preparePreview(original);
+      webStatus = tr(lang, "Image publique identifiée. Vérifie l'aperçu puis clique sur Utiliser.", "Public image found. Review it and click Use.");
+    } catch (e) {
+      if (pasted.trim() !== value.trim()) return;
+      failure = `${tr(lang, "Extraction automatique indisponible", "Automatic extraction unavailable")}: ${String(e)}`;
+    } finally { resolvingPublicPage = false; }
   }
 
   function preparePreview(url: string) {
@@ -162,6 +203,14 @@
       "Utilisez le lien direct de l’image HTTPS (pas l’adresse de la page SteamGridDB).",
       "Use the direct HTTPS image URL, not the SteamGridDB page URL.");
     else failure = null;
+  }
+
+  function reviewPastedUrl() {
+    if (isPublicSteamGridPage(pasted)) {
+      void resolvePastedPage(pasted);
+    } else {
+      preparePreview(pasted);
+    }
   }
 
   async function applyPastedUrl() {
@@ -177,7 +226,10 @@
    * site tiers et aucune exposition des commandes Tauri dans la WebView distante. */
   async function importerImageCopiee() {
     failure = null;
-    if (savingId !== null || busy) return;
+    success = null;
+    if (savingId !== null || busy || compositeActive()) return;
+    try { await withComposite(async () => {
+    const target = { platformId, gameId };
     // Certaines WebView2 savent lire l'image binaire copiée (« Copier l'image »).
     // Les permissions de presse-papiers peuvent l'empêcher : repli sur l'URL.
     if (navigator.clipboard?.read) {
@@ -199,8 +251,8 @@
           }
           savingId = -3;
           try {
-            const path = await api.saveClipboardCover(platformId, gameId, btoa(binary));
-            onApplied(path);
+            const path = await api.saveClipboardCover(target.platformId, target.gameId, btoa(binary));
+            await onApplied(path, target);
             applied = true;
             success = tr(lang, "Image copiée enregistrée sans compression supplémentaire par GameDraw, sans clé API.", "Copied image saved without additional compression by GameDraw, no API key.");
           } catch (error) {
@@ -215,6 +267,11 @@
     try {
       if (!navigator.clipboard?.readText) throw new Error("clipboard API unavailable");
       const copied = (await navigator.clipboard.readText()).trim();
+      if (isPublicSteamGridPage(copied)) {
+        pasted = copied;
+        await resolvePastedPage(copied);
+        return;
+      }
       if (!isDirectImageUrl(copied)) {
         pasted = copied;
         previewUrl = null;
@@ -229,6 +286,7 @@
         "Windows refuse la lecture du presse-papiers. Clique dans le champ ci-dessous, fais Ctrl+V, puis Appliquer.",
         "Clipboard access is blocked. Click the field below, press Ctrl+V, then Apply.");
     }
+    }); } catch (e) { failure = String(e); }
   }
 
   async function openWebsite() {
@@ -249,10 +307,9 @@
     try {
       const existing = await WebviewWindow.getByLabel(label);
       if (existing) {
-        await existing.show();
-        await existing.setFocus();
-        webStatus = tr(lang, "La fenêtre du site public est ouverte. Lancez la recherche sur le site si nécessaire.", "The public website window is open. Search on the website if needed.");
-        return;
+        // Rechercher un nouveau titre doit actualiser les résultats affichés,
+        // plutôt que conserver la recherche de la précédente ouverture.
+        await existing.close();
       }
       const window = new WebviewWindow(label, {
         url: steamGridWebSearchUrl(query.trim() || initialQuery),
@@ -277,6 +334,7 @@
   }
 
   function close() {
+    if (savingId !== null || compositeActive()) return;
     requestSerial += 1;
     if (dialogEl?.open) dialogEl.close();
     onClose();
@@ -288,7 +346,7 @@
 <dialog bind:this={dialogEl} class="sgdb-dialog" aria-label={tr(lang, "Atelier de jaquettes SteamGridDB", "SteamGridDB artwork studio")}
   onclick={(event) => event.stopPropagation()}
   oncancel={(event) => { event.preventDefault(); close(); }}>
-  <section class="sgdb-panel glass">
+  <section class="sgdb-panel">
     <header class="sgdb-head">
       <div>
         <span class="sgdb-eyebrow">STEAMGRIDDB · GAMEDRAW</span>
@@ -300,24 +358,23 @@
 
     <div class="sgdb-controls">
       <label for="sgdb-title">{tr(lang, "Rechercher un jeu", "Search for a game")}</label>
+      <div class="sgdb-source-selector" role="group" aria-label={tr(lang,"Source de recherche","Search source")}>
+        <button class:active={source === "steam"} aria-pressed={source === "steam"} disabled={savingId !== null || resolvingPublicPage} onclick={() => selectSource("steam")}>{tr(lang,"Steam · sans clé","Steam · no key")}</button>
+        <button class:active={source === "steamgriddb"} aria-pressed={source === "steamgriddb"} disabled={savingId !== null || resolvingPublicPage} onclick={() => selectSource("steamgriddb")}>SteamGridDB {config.steamgriddbApiKey.trim() ? tr(lang,"· API","· API") : tr(lang,"· site public sans clé","· public site no key")}</button>
+      </div>
       <div class="sgdb-search">
         <input id="sgdb-title" type="search" bind:this={searchInput} bind:value={query} placeholder={tr(lang, "Nom du jeu, édition, plateforme…", "Game title, edition, platform…")} onkeydown={(event) => { if (event.key === "Enter") { event.stopPropagation(); void search(); } }} />
-        {#if configured === "missing-key" || configured === "disabled"}
-          <button class="sgdb-primary" onclick={search} disabled={busy || savingId !== null || !query.trim()}>
-            {#if busy}<Loader2 size={17} class="sgdb-spin" />{:else}<Search size={17} />{/if}
-            {tr(lang, "Chercher Steam · sans clé", "Search Steam · no key")}
-          </button>
-        {:else}
-          <button class="sgdb-primary" onclick={search} disabled={configured !== "ready" || busy || savingId !== null}>
-            {#if busy}<Loader2 size={17} class="sgdb-spin" />{:else}<Search size={17} />{/if}
-            {tr(lang, "Rechercher", "Search")}
-          </button>
-        {/if}
+        <button class="sgdb-primary gd-glossy-primary" onclick={search} disabled={busy || savingId !== null || !query.trim()}>
+          {#if busy}<Loader2 size={17} class="sgdb-spin" />{:else}<Search size={17} />{/if}
+          {source === "steam" ? tr(lang, "Chercher sur Steam", "Search Steam") : config.steamgriddbApiKey.trim() ? tr(lang, "Chercher sur SteamGridDB", "Search SteamGridDB") : tr(lang, "Ouvrir les résultats SteamGridDB", "Open SteamGridDB results")}
+        </button>
       </div>
-      {#if !config.sourcesCoverActives.steamgriddb}
+      {#if source === "steam"}
+        <p class="sgdb-notice">{tr(lang,"Steam Store : résultats intégrés, téléchargement direct sans clé API.","Steam Store: built-in results, direct download without API key.")}</p>
+      {:else if !config.sourcesCoverActives.steamgriddb}
         <p class="sgdb-notice">{tr(lang, "SteamGridDB désactivé : recherche de jaquettes Steam sans clé disponible. Import manuel toujours possible.", "SteamGridDB disabled: no-key Steam artwork search is available. Manual import remains possible.")}</p>
       {:else if !config.steamgriddbApiKey.trim()}
-        <p class="sgdb-notice"><KeyRound size={16} /> {tr(lang, "Sans clé : recherchez et installez directement une jaquette officielle Steam. Pour une création communautaire SteamGridDB, ouvrez son site public puis importez le lien direct ou le fichier. La galerie automatique SteamGridDB exige sa clé API.", "No key: search and install official Steam artwork directly. For community SteamGridDB art, browse its public site and import the direct image link or file. Automatic SteamGridDB gallery requires its API key.")}</p>
+        <p class="sgdb-notice"><KeyRound size={16} /> {tr(lang, "SteamGridDB : recherche sur le site public sans clé. Collez ensuite le lien de la jaquette /grid/NUMERO pour tenter un aperçu automatique, ou importez directement l'image. La galerie dans GameDraw nécessite la clé API.", "SteamGridDB: search its public site without a key. Paste an artwork /grid/NUMBER link to try automatic preview, or import the image directly. The built-in gallery requires an API key.")}</p>
       {:else if configured === "empty-query"}
         <p class="sgdb-notice">{tr(lang, "Saisissez un titre pour lancer la recherche.", "Enter a title to start searching.")}</p>
       {/if}
@@ -325,7 +382,7 @@
 
     {#if failure}<p class="sgdb-error" role="alert">{failure}</p>{/if}
     {#if success}
-      <div class="sgdb-done" role="status">
+      <div class="sgdb-done" use:motionEntrance role="status">
         <div class="sgdb-done-message"><Check size={19}/><span>{success}</span></div>
         {#if applied}
           <button type="button" class="sgdb-done-close" onclick={close}>
@@ -335,7 +392,7 @@
       </div>
     {/if}
 
-    <div class="sgdb-results">
+    <div class="sgdb-results" aria-busy={busy}>
       {#if selected}
         <div class="sgdb-section-title">
           <button class="sgdb-back" onclick={() => { selected = null; gallery = null; failure = null; }} disabled={busy}><ArrowLeft size={15} /> {tr(lang, "Jeux", "Games")}</button>
@@ -343,13 +400,13 @@
         </div>
         <div class="sgdb-formats" role="group" aria-label={tr(lang, "Format des images", "Image format")}>
           {#each [{id:"portrait",label:tr(lang,"Portrait · jaquettes", "Portrait · covers")},{id:"landscape",label:tr(lang,"Paysage · bannières", "Landscape · banners")},{id:"square",label:tr(lang,"Carré", "Square")}] as item}
-            <button class:active={format === item.id} disabled={busy} onclick={() => selected && openGame(selected, item.id as SteamGridFormat, 0)}>{item.label}</button>
+            <button class:active={format === item.id} aria-pressed={format === item.id} disabled={busy} onclick={() => selected && openGame(selected, item.id as SteamGridFormat, 0)}>{item.label}</button>
           {/each}
         </div>
         {#if busy}<p class="sgdb-empty"><Loader2 size={18} class="sgdb-spin" /> {tr(lang, "Chargement des illustrations…", "Loading artwork…")}</p>
         {:else if gallery}
           {#if gallery.images.length === 0}<p class="sgdb-empty">{tr(lang, "Aucune image dans ce format. Essayez un autre format ou un autre jeu.", "No artwork in this format. Try another format or game.")}</p>{/if}
-          <div class="sgdb-artworks">
+          <div class="sgdb-artworks" use:motionEntrance>
             {#each gallery.images as art (art.id)}
               <div class="sgdb-artwork">
                 <div class="sgdb-preview" class:landscape={format === "landscape"} class:square={format === "square"}>
@@ -373,7 +430,7 @@
         <p class="sgdb-empty"><Loader2 size={19} class="sgdb-spin" /> {tr(lang, "Recherche de jeux…", "Searching games…")}</p>
       {:else if games}
         {#if games.length === 0}<p class="sgdb-empty">{tr(lang,"Aucun jeu trouvé. Essayez un titre plus court.","No games found. Try a shorter title.")}</p>{/if}
-        <div class="sgdb-games">
+        <div class="sgdb-games" use:motionEntrance>
           {#each games as candidate (candidate.id)}
             <button onclick={() => openGame(candidate)}><span>{candidate.name}</span><ChevronRight size={16}/></button>
           {/each}
@@ -381,7 +438,7 @@
       {:else if publicGames}
         <div class="sgdb-section-title"><strong>{tr(lang, "Jaquettes officielles Steam · sans clé", "Official Steam artwork · no key")}</strong></div>
         <p class="sgdb-source-explain">{tr(lang, "Résultats Steam Store (pas SteamGridDB). L'import teste les affiches HD puis les autres formats publics disponibles. Sans résultat, utilise le site SteamGridDB ci-dessous.", "Steam Store results (not SteamGridDB). Import tries HD posters then other public formats. Use the SteamGridDB website below if none is available.")}</p>
-        <div class="sgdb-public-results">
+        <div class="sgdb-public-results" use:motionEntrance>
           {#each publicGames as candidate (candidate.id)}
             <div class="sgdb-public-game">
               <div class="sgdb-public-image"><CoverImage path={candidate.coverUrl || steamPortraitCandidates(candidate.id)[1] || null} alt={candidate.nom} variant="card" /></div>
@@ -394,8 +451,10 @@
           {/each}
         </div>
         {#if publicGames.length === 0}<p class="sgdb-empty">{tr(lang, "Aucun jeu correspondant sur Steam. Ouvre SteamGridDB ci-dessous pour choisir une image manuellement.", "No matching Steam game. Browse SteamGridDB below to choose an image manually.")}</p>{/if}
+      {:else if source === "steamgriddb" && !config.steamgriddbApiKey.trim()}
+        <p class="sgdb-empty">{tr(lang,"SteamGridDB public : clique sur Ouvrir les résultats pour rechercher gratuitement sur le site, puis colle un lien de jaquette ou une image dans le champ ci-dessous.","SteamGridDB public: open search results on the public website, then paste an artwork page or image link below.")}</p>
       {:else if configured === "missing-key" || configured === "disabled"}
-        <p class="sgdb-empty">{tr(lang,"Cherche un titre pour retrouver une jaquette Steam sans clé, ou ouvre SteamGridDB ci-dessous pour un choix manuel.","Search a title for a Steam cover without a key, or open SteamGridDB below for manual selection.")}</p>
+        <p class="sgdb-empty">{tr(lang,"Cherche un titre pour retrouver une jaquette Steam sans clé, ou sélectionne SteamGridDB public ci-dessus.","Search Steam without a key, or choose SteamGridDB public above.")}</p>
       {:else}
         <p class="sgdb-empty">{tr(lang,"La recherche est prête. Choisissez un jeu puis une jaquette, ou utilisez une image manuelle ci-dessous.","Ready to search. Choose a game and then artwork, or use a manual image below.")}</p>
       {/if}
@@ -404,35 +463,35 @@
     <footer class="sgdb-manual" class:sgdb-manual-focused={configured !== "ready"}>
       <h3>{tr(lang, "Choisir une jaquette · sans clé ou depuis un fichier", "Choose artwork · no API key or local file")}</h3>
       <div class="sgdb-actions">
-        <button class="sgdb-primary" onclick={openInsideApp}><Images size={16}/>{tr(lang,"Parcourir SteamGridDB dans GameDraw", "Browse SteamGridDB in GameDraw")}</button>
+        <button class="sgdb-primary gd-glossy-primary" onclick={openInsideApp}><Images size={16}/>{tr(lang,"Parcourir SteamGridDB dans GameDraw", "Browse SteamGridDB in GameDraw")}</button>
         <button onclick={importerImageCopiee} disabled={savingId !== null || busy} title={tr(lang,"Sur SteamGridDB : copier l’image ou son adresse HTTPS, puis cliquer ici", "On SteamGridDB: copy the image or its HTTPS address, then click here")}><Download size={16}/>{tr(lang,"Importer depuis le presse-papiers", "Import from clipboard")}</button>
         <button onclick={openWebsite}><ExternalLink size={16}/>{tr(lang,"Navigateur externe", "External browser")}</button>
         <button onclick={pickFile} disabled={savingId !== null || busy}><FolderOpen size={16}/>{tr(lang,"Choisir une image locale","Choose local image")}</button>
       </div>
       {#if webStatus}<p class="sgdb-webstatus" role="status">{webStatus}</p>{/if}
       <div class="sgdb-paste">
-        <input type="url" bind:value={pasted} oninput={() => { previewUrl = null; previewFailed = false; }} placeholder={tr(lang,"Coller une URL directe d’image HTTPS…","Paste a direct HTTPS image URL…")} onkeydown={(event) => { if (event.key === "Enter") preparePreview(pasted); }}/>
-        <button onclick={() => preparePreview(pasted)} disabled={!pasted.trim() || savingId !== null || busy}><Search size={15}/>{tr(lang,"Aperçu", "Preview")}</button>
+        <input type="url" aria-label={tr(lang,"Adresse de la jaquette","Artwork address")} bind:value={pasted} oninput={() => { previewUrl = null; previewFailed = false; }} placeholder={tr(lang,"Lien /grid/12345 SteamGridDB ou URL de l’image HTTPS…","SteamGridDB /grid/12345 page or direct HTTPS image…")} onkeydown={(event) => { if (event.key === "Enter") reviewPastedUrl(); }}/>
+        <button onclick={reviewPastedUrl} disabled={!pasted.trim() || savingId !== null || busy || resolvingPublicPage}><Search size={15}/>{resolvingPublicPage ? tr(lang,"Lecture…","Reading…") : tr(lang,"Aperçu", "Preview")}</button>
       </div>
       {#if previewUrl}
-        <div class="sgdb-manual-preview">
+        <div class="sgdb-manual-preview" use:motionEntrance>
           <div class="sgdb-manual-preview-picture"><img src={previewUrl} alt={tr(lang, "Aperçu de la jaquette", "Artwork preview")} onerror={() => (previewFailed = true)} onload={() => (previewFailed = false)}/></div>
           <div class="sgdb-manual-preview-details">
             <strong>{tr(lang, "Votre jaquette sélectionnée", "Your selected cover")}</strong>
             <small>{tr(lang, "GameDraw vérifiera le fichier avant de l’enregistrer localement.", "GameDraw validates the image before saving it locally.")}</small>
             {#if previewFailed}<small class="sgdb-preview-warning">{tr(lang, "Aperçu indisponible ; l’import peut fonctionner si le serveur autorise le téléchargement.", "Preview unavailable; import may still work if the server allows downloading.")}</small>{/if}
-            <button class="sgdb-primary" onclick={applyPastedUrl} disabled={savingId !== null || busy}><Check size={16}/>{tr(lang,"Utiliser cette jaquette", "Use this cover")}</button>
+            <button class="sgdb-primary gd-glossy-primary" onclick={applyPastedUrl} disabled={savingId !== null || busy}><Check size={16}/>{tr(lang,"Utiliser cette jaquette", "Use this cover")}</button>
           </div>
         </div>
       {/if}
-      <small>{tr(lang,"Le site public est consultable sans clé, mais la sélection automatique depuis sa page n'est pas disponible sans API. Clic droit sur une image → « Copier l’image » ou « Copier l’adresse de l’image », puis « Importer depuis le presse-papiers » ici. Sinon Ctrl+V ou choisir un fichier. L'atelier reste ouvert jusqu'à votre décision.","The public site can be browsed without a key, but automatic selection from its webpage requires API access. Right-click artwork → ‘Copy image’ or ‘Copy image address’, then ‘Import from clipboard’ here. You can also use Ctrl+V or select a file. The studio stays open until you close it.")}</small>
+      <small>{tr(lang,"Sans clé : cherche sur Steam ou ouvre les résultats SteamGridDB. Copie le lien public d'une jaquette (/grid/12345) dans ce champ : GameDraw tente d'en retrouver son image. Si le site ne l'expose pas, copie l'adresse directe de l'image ou choisis un fichier. La galerie intégrée SteamGridDB demande une clé API.","Without a key: search Steam or browse SteamGridDB's public results. Paste an artwork page link (/grid/12345): GameDraw tries to resolve its public image. If unavailable, paste a direct image link or import a file. The built-in SteamGridDB gallery requires an API key.")}</small>
     </footer>
   </section>
 </dialog>
 
 <style>
   .sgdb-dialog { position: fixed; inset:0; width:min(1040px, calc(100vw - 20px)); max-width:none; height:min(810px, calc(100dvh - 18px)); max-height:none; margin:auto; padding:0; border:0; border-radius:20px; background:transparent; color:var(--text); overflow:hidden; box-shadow:0 32px 100px rgba(0,0,0,.6); }
-  .sgdb-dialog::backdrop { background:rgba(3,9,22,.85); backdrop-filter:blur(10px); }
+  .sgdb-dialog::backdrop { background:rgba(3,9,22,.85); }
   .sgdb-panel { width:100%; height:100%; min-width:0; min-height:0; overflow:hidden; display:flex; flex-direction:column; border:1px solid color-mix(in srgb, var(--accent) 42%, var(--border)); border-radius:20px; background:var(--card); color:var(--text); }
   .sgdb-head { flex:none; display:flex; gap:20px; justify-content:space-between; padding: 14px 20px 10px; background: linear-gradient(110deg, color-mix(in srgb, var(--accent) 16%, transparent), transparent 75%); }
   .sgdb-head h2 { font-family:var(--font-display); font-size:1.4rem; display:flex; align-items:center; gap:10px; margin:4px 0; }
@@ -441,25 +500,31 @@
   .sgdb-close { flex:none; position:sticky; top:0; align-self:start; border-radius:11px; border:1px solid var(--border); background:var(--input); color:var(--text); padding:8px; cursor:pointer; }
   .sgdb-controls { flex:none; padding: 9px 20px; display:grid; gap:7px; }
   .sgdb-controls label { font-size:.77rem; font-weight:700; color:var(--muted); }
+  .sgdb-source-selector { display:flex; gap:8px; flex-wrap:wrap; margin:8px 0 12px; }
+  .sgdb-source-selector button { padding:9px 13px; border:1px solid var(--border); border-radius:10px; cursor:pointer; background:var(--input); color:var(--muted); font-weight:700; font-size:.83rem; }
+  .sgdb-source-selector button, .sgdb-actions button, .sgdb-search button, .sgdb-paste button, .sgdb-games button, .sgdb-artwork, .sgdb-public-game { transition:border-color var(--ui-fast) ease, background-color var(--ui-fast) ease, color var(--ui-fast) ease; }
+  .sgdb-source-selector button:hover:not(:disabled), .sgdb-actions button:hover:not(:disabled), .sgdb-public-game:hover { border-color:var(--accent); }
+  .sgdb-source-selector button.active { color:var(--text); background:color-mix(in srgb,var(--accent) 18%,var(--input)); border-color:var(--accent); box-shadow:0 0 0 1px color-mix(in srgb,var(--accent) 20%,transparent); }
   .sgdb-search, .sgdb-paste { display:flex; gap:9px; }
   .sgdb-search input, .sgdb-paste input { min-width:0; flex:1; background:var(--input); color:var(--text); border:1px solid var(--border); border-radius:10px; padding:11px 13px; font:inherit; }
   button { font:inherit; }
   button:disabled { opacity:.45; cursor:not-allowed; }
   .sgdb-primary, .sgdb-actions button, .sgdb-paste button { display:flex; align-items:center; gap:7px; padding:9px 14px; border-radius:10px; cursor:pointer; color:var(--text); background:color-mix(in srgb,var(--accent) 19%,var(--input)); border:1px solid color-mix(in srgb,var(--accent) 44%,var(--border)); }
-  .sgdb-primary { background:var(--accent); color:var(--bg); font-weight:800; }
+  .sgdb-primary { background:var(--accent); color:var(--on-accent); font-weight:800; }
+  .sgdb-primary.gd-glossy-primary { background:var(--gd-glossy-background,var(--accent)); color:var(--on-accent); }
   .sgdb-notice, .sgdb-error, .sgdb-success { font-size:.8rem; line-height:1.5; display:flex; align-items:flex-start; gap:8px; padding:10px 13px; margin:0 24px 10px; border-radius:10px; }
   .sgdb-notice { background:color-mix(in srgb, var(--accent) 12%,transparent); color:var(--text); }
   .sgdb-error { background:rgba(220,66,82,.13); border:1px solid rgba(220,66,82,.35); color:var(--danger); }
   .sgdb-success { background:rgba(40,180,125,.13); color:var(--success); }
   .sgdb-done { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; margin:0 24px 10px; padding:12px 14px; background:color-mix(in srgb,var(--success) 15%,var(--card)); border:1px solid color-mix(in srgb,var(--success) 40%,var(--border)); border-radius:12px; }
-  .sgdb-done-message { display:flex; align-items:flex-start; gap:10px; color:var(--success); font-size:.82rem; line-height:1.45; flex:1; min-width:210px; }
-  .sgdb-done-close { display:inline-flex; align-items:center; gap:7px; min-height:36px; padding:8px 12px; border:1px solid var(--accent); border-radius:9px; background:var(--accent); color:var(--darkbg); font-weight:800; cursor:pointer; }
+  .sgdb-done-message { display:flex; align-items:flex-start; gap:10px; color:var(--success); font-size:.82rem; line-height:1.45; flex:1; min-width:min(210px,100%); }
+  .sgdb-done-close { display:inline-flex; align-items:center; gap:7px; min-height:36px; padding:8px 12px; border:1px solid var(--accent); border-radius:9px; background:var(--accent); color:var(--on-accent); font-weight:800; cursor:pointer; }
   .sgdb-results { flex:1 1 auto; min-height:40px; overflow-y:auto; overscroll-behavior:contain; padding: 8px 24px 16px; }
   .sgdb-section-title { display:flex; align-items:center; gap:14px; padding:4px 0 12px; }
   .sgdb-back { border:1px solid var(--border); border-radius:9px; color:var(--text); background:var(--input); padding:7px 10px; display:flex; gap:5px; align-items:center; cursor:pointer; }
   .sgdb-section-title strong { font-family:var(--font-display); font-size:1.08rem; }
   .sgdb-source-explain { color:var(--muted);font-size:.78rem;line-height:1.5;margin:0 0 12px; }
-  .sgdb-public-results { display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px; }
+  .sgdb-public-results { display:grid;grid-template-columns:repeat(auto-fill,minmax(min(150px,100%),1fr));gap:12px; }
   .sgdb-public-game {display:flex;flex-direction:column;min-width:0;gap:8px;padding:10px;border:1px solid var(--border);border-radius:12px;background:var(--input);}
   .sgdb-public-game strong {font-size:.79rem;line-height:1.4;min-height:2.8em;overflow-wrap:anywhere;}
   .sgdb-public-image {height:160px;width:100%;border-radius:8px;overflow:hidden;}
@@ -494,7 +559,30 @@
   .sgdb-webstatus { margin:0; font-size:.77rem; line-height:1.45; color:var(--success); overflow-wrap:anywhere; }
   .sgdb-paste button { white-space:nowrap; }
   @keyframes sgdb-spin {to { transform:rotate(360deg);}} .sgdb-spin {animation:sgdb-spin 1s linear infinite;}
+  @media (max-height:620px) { .sgdb-panel { overflow-y:auto; overscroll-behavior:contain; } .sgdb-results { flex:0 0 auto; max-height:35dvh; min-height:90px; } .sgdb-manual { max-height:none; overflow:visible; } }
   @media (max-width:400px) { .sgdb-manual-preview { grid-template-columns:78px 1fr; gap:8px; padding:8px; } .sgdb-manual-preview .sgdb-primary { font-size:.73rem; } }
   @media (max-width:620px) { .sgdb-dialog { width:calc(100vw - 12px); height:calc(100dvh - 12px); border-radius:12px; } .sgdb-panel { border-radius:12px; } .sgdb-head h2 { font-size:1.13rem; } .sgdb-head p { font-size:.74rem; } .sgdb-manual { max-height:45%; } .sgdb-head,.sgdb-controls,.sgdb-results,.sgdb-manual { padding-left:13px; padding-right:13px; } .sgdb-search,.sgdb-paste { flex-wrap:wrap; } .sgdb-search input,.sgdb-paste input { flex-basis:100%; } .sgdb-notice,.sgdb-error,.sgdb-success { margin-left:13px; margin-right:13px; } }
+
+  /* T8L — artwork studio shell, recessed inputs and source rails */
+  .sgdb-panel { background:var(--card); color:var(--studio-text,var(--text)); box-shadow:inset 0 1px color-mix(in srgb,var(--text) 16%,transparent); }
+  .sgdb-dialog::backdrop { background:#0009; }
+  .sgdb-head { background:linear-gradient(145deg,var(--studio-top,var(--card)),var(--studio-bottom,var(--card))); border-bottom:1px solid var(--border); }
+  .sgdb-head > div { min-width:0; overflow-wrap:anywhere; }
+  .sgdb-head p,.sgdb-controls label,.sgdb-source-explain,.sgdb-author,.sgdb-empty,.sgdb-manual small { color:var(--studio-muted,var(--muted)); }
+  .sgdb-eyebrow { color:var(--studio-ink,var(--accent)); }
+  .sgdb-search input,.sgdb-paste input { color:var(--studio-text,var(--text)); border-color:var(--studio-outline,var(--accent)); box-shadow:inset 0 2px 5px var(--studio-shadow,#0002); min-height:42px; transition:border-color 150ms ease; }
+  .sgdb-search input::placeholder,.sgdb-paste input::placeholder { color:var(--studio-muted,var(--muted)); opacity:1; }
+  .sgdb-source-selector button,.sgdb-formats button { color:var(--studio-text,var(--text)); min-width:0; overflow-wrap:anywhere; box-shadow:inset 0 1px color-mix(in srgb,var(--text) 12%,transparent); }
+  .sgdb-source-selector button.active,.sgdb-formats button.active { background:var(--input); color:var(--studio-text,var(--text)); border-color:var(--studio-outline,var(--accent)); box-shadow:inset 3px 0 var(--studio-outline,var(--accent)); }
+  .sgdb-artwork,.sgdb-public-game { background:var(--input); box-shadow:inset 0 1px color-mix(in srgb,var(--text) 12%,transparent),0 3px 9px var(--studio-shadow,#0002); }
+  .sgdb-manual { background:linear-gradient(145deg,var(--studio-top,var(--card)),var(--studio-bottom,var(--card))); }
+  .sgdb-panel button { min-width:0; max-width:100%; overflow-wrap:anywhere; }
+  .sgdb-paste button { white-space:normal; }
+  .sgdb-artworks { grid-template-columns:repeat(auto-fill,minmax(min(130px,100%),1fr)); }
+  .sgdb-panel :is(button,input):focus-visible { outline:2px solid var(--studio-outline,var(--accent)); outline-offset:2px; }
+  .sgdb-panel button:disabled { opacity:1; background:var(--input); color:var(--studio-muted,var(--muted)); border:1px dashed var(--studio-outline,var(--accent)); box-shadow:none; }
+  @media (prefers-reduced-motion: reduce), (forced-colors: active) { .sgdb-panel :is(button,input),.sgdb-artwork,.sgdb-public-game { transition:none; } .sgdb-spin { animation:none; } }
+  @media (forced-colors: active) { .sgdb-panel,.sgdb-head,.sgdb-artwork,.sgdb-public-game,.sgdb-manual,.sgdb-panel :is(button,input) { border:1px solid ButtonText; box-shadow:none; } .sgdb-source-selector button.active,.sgdb-formats button.active { border:2px solid Highlight; box-shadow:none; } .sgdb-panel :is(button,input):focus-visible { outline:2px dashed Highlight; } .sgdb-panel button:disabled { color:GrayText; border:1px dashed GrayText; } }
+
 </style>
 

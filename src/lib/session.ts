@@ -9,7 +9,8 @@ export type CountdownPhase = "normal" | "attention" | "urgent" | "termine";
 /** Temps restant en ms, jamais négatif. `endsAt` null → 0 (pas de session active). */
 export function computeRemainingMs(endsAt: string | null, now: number = Date.now()): number {
   if (!endsAt) return 0;
-  return Math.max(0, new Date(endsAt).getTime() - now);
+  const deadline = Date.parse(endsAt);
+  return Number.isFinite(deadline) ? Math.max(0, deadline - now) : 0;
 }
 
 /** Date de fin absolue à stocker, calculée une seule fois au moment du tirage. */
@@ -40,4 +41,31 @@ export function formatDuration(ms: number): string {
   const s = totalSeconds % 60;
   const pad = (n: number) => String(n).padStart(2, "0");
   return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`;
+}
+
+/** Presentation only: bound invalid or out-of-range values before painting. */
+export function remainingPercent(remainingMs: number, totalMs: number): number {
+  if (!Number.isFinite(remainingMs) || !Number.isFinite(totalMs) || totalMs <= 0) return 0;
+  return Math.min(100, Math.max(0, remainingMs / totalMs * 100));
+}
+
+/** A partially filled final segment stays visible until the deadline. */
+export function segmentPercent(percent: number, index: number): number {
+  if (!Number.isFinite(percent) || !Number.isInteger(index) || index < 0 || index >= 20) return 0;
+  return Math.min(100, Math.max(0, (percent - index * 5) * 20));
+}
+
+/** Resolve the actual session, never a game from a different platform.
+ * The exact historical draw is a fallback when the library is not open. */
+export function sessionGameName(session: import("./types").DrawSession, library: import("./types").GameLibrary | null, history: import("./types").Historique): string {
+  if (!session.platformId || !session.gameId) return "";
+  const current = library?.platformId === session.platformId
+    ? library.jeux.find(game => game.id === session.gameId)?.nom : undefined;
+  if (current?.trim()) return current.trim();
+  if (!session.drawnAt) return "";
+  for (let i = history.entrees.length - 1; i >= 0; i--) {
+    const entry = history.entrees[i];
+    if (entry.platformId === session.platformId && entry.gameId === session.gameId && entry.drawnAt === session.drawnAt) return entry.nom?.trim() ?? "";
+  }
+  return "";
 }

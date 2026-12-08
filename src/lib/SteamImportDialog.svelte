@@ -1,6 +1,8 @@
 <script lang="ts">
+  import { onDestroy } from "svelte";
+  import { importModal } from "./import-modal.mjs";
+  import { drawResultMotion } from "./theme-motion.mjs";
   import { X, Loader2, Download, Check } from "@lucide/svelte";
-  import { fade, scale, fly } from "svelte/transition";
   import { api, type SteamGame } from "./api";
   import { langueApp, tr } from "./i18n";
 
@@ -12,7 +14,7 @@
   }: {
     steamApiKey: string;
     steamId64: string;
-    onImport: (noms: string[]) => void;
+    onImport: (noms: string[]) => Promise<void>;
     onClose: () => void;
   } = $props();
 
@@ -21,136 +23,107 @@
   let jeux = $state<SteamGame[] | null>(null);
   let selection = $state<Set<number>>(new Set());
   let succes = $state(false);
+  let saving = $state(false);
+  let disposed = false;
+  onDestroy(() => { disposed = true; });
+  function close() { if (!saving) onClose(); }
 
   async function recuperer() {
+    if (disposed || saving || enCours || succes) return;
     if (!steamApiKey.trim() || !steamId64.trim()) {
-      erreur = "Renseigne ta clé API Steam et ton SteamID64 dans Options → Connexion.";
+      jeux = null;
+      selection = new Set();
+      erreur = tr($langueApp, "Renseigne ta clé API Steam et ton SteamID64 dans Options → Connexion.", "Enter your Steam API key and SteamID64 in Settings → Connections.");
       return;
     }
     enCours = true;
     erreur = null;
+    jeux = null;
+    selection = new Set();
     try {
-      jeux = await api.steamOwnedGames(steamApiKey, steamId64);
+      const fetched = await api.steamOwnedGames(steamApiKey, steamId64);
+      if (disposed) return;
+      jeux = [...new Map(fetched.map(j => [j.appid, j])).values()];
       selection = new Set(jeux.map((j) => j.appid));
     } catch (e) {
-      erreur = String(e);
+      if (!disposed) erreur = String(e);
     } finally {
       enCours = false;
     }
   }
 
   function basculer(appid: number) {
+    if (saving || enCours || succes || disposed || !jeux?.some(j => j.appid === appid)) return;
     const s = new Set(selection);
     if (s.has(appid)) s.delete(appid);
     else s.add(appid);
     selection = s;
   }
 
-  function importer() {
-    if (!jeux) return;
+  async function importer() {
+    if (!jeux || saving || enCours || succes || disposed) return;
     const noms = jeux.filter((j) => selection.has(j.appid)).map((j) => j.nom);
-    onImport(noms);
-    succes = true;
-    setTimeout(onClose, 700);
+    if (!noms.length) return;
+    saving = true;
+    erreur = null;
+    try {
+      await onImport(noms);
+      if (disposed) return;
+      succes = true;
+    } catch (e) { if (!disposed) erreur = String(e); }
+    finally { saving = false; }
   }
 </script>
 
-<!-- svelte-ignore a11y_click_events_have_key_events -- clic-dehors pour
-     fermer est un bonus souris ; le clavier est déjà couvert par Échap et
-     le bouton de fermeture explicite. -->
-<!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="backdrop" transition:fade={{ duration: 120 }} onclick={onClose}>
-  <div class="dialog glass" transition:scale={{ duration: 160, start: 0.96 }} onclick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" tabindex="-1">
-    <button class="fermer" onclick={onClose} aria-label="Fermer"><X size={18} strokeWidth={2.2} /></button>
+<dialog class="gd-import-dialog" use:importModal={close} aria-labelledby="steam-import-title" aria-busy={saving || enCours}>
+  <div class="gd-import-content">
+    <header class="gd-import-heading">
+      <span class="gd-import-emblem"><svg viewBox="0 0 56 56" aria-hidden="true"><circle cx="28" cy="28" r="24" fill="none" stroke="currentColor" stroke-dasharray="2 5"/><path d="M28 4a24 24 0 0 1 24 24" stroke="currentColor" fill="none" stroke-width="2" stroke-linecap="round"/></svg><Download size={23}/></span>
+      <div><h2 id="steam-import-title">{tr($langueApp, "Import Steam", "Steam import")}</h2><p>{tr($langueApp, "Bibliothèque · sélection des jeux", "Library · game selection")}</p></div>
+      <button class="gd-import-close" onclick={close} disabled={saving} aria-label={tr($langueApp, "Fermer", "Close")}><X size={18}/></button>
+    </header>
 
     {#if succes}
-      <div class="succes" transition:scale={{ duration: 260, start: 0.7 }}>
-        <Check size={40} strokeWidth={2.5} color="var(--success)" />
+      <div class="succes gd-import-success" role="status">
+        <span class="gd-import-emblem gd-import-success-icon"><svg viewBox="0 0 56 56" use:drawResultMotion={true} aria-hidden="true"><circle data-result-ring cx="28" cy="28" r="24" pathLength="1" stroke-dasharray="1" stroke="currentColor" stroke-width="2" fill="none" transform="rotate(-90 28 28)"/></svg><Check size={25}/></span>
         <p>{tr($langueApp, "Import réussi", "Import successful")}</p>
       </div>
+      <button class="btn-importer gd-glossy-primary" onclick={close}>{tr($langueApp, "Terminer", "Done")}</button>
     {:else}
-      <h2>{tr($langueApp, "Import Steam", "Steam import")}</h2>
 
       {#if !steamApiKey.trim() || !steamId64.trim()}
         <p class="renvoi-options">{tr($langueApp, "Renseigne ta clé API Steam et ton SteamID64 dans", "Enter your Steam API key and SteamID64 in")} <strong>{tr($langueApp, "Options → Connexion", "Settings → Connections")}</strong>.</p>
       {/if}
 
-      <button class="btn-recuperer" onclick={recuperer} disabled={enCours}>
+      <button class="btn-recuperer gd-glossy-primary" onclick={recuperer} disabled={enCours || saving}>
         {#if enCours}<Loader2 size={16} strokeWidth={2.2} class="spin" />{:else}<Download size={16} strokeWidth={2.2} />{/if}
-        Récupérer la bibliothèque Steam
+        {enCours ? tr($langueApp, "Chargement de Steam…", "Loading Steam…") : tr($langueApp, "Récupérer la bibliothèque Steam", "Fetch Steam library")}
       </button>
 
-      {#if erreur}<p class="erreur">{erreur}</p>{/if}
+      {#if erreur}<p class="erreur" role="alert">{erreur}</p>{/if}
 
       {#if jeux}
-        <p class="compte">{selection.size} / {jeux.length} sélectionnés</p>
+        <div class="gd-import-selection"><p class="compte" role="status">{selection.size} / {jeux.length} {tr($langueApp, "sélectionnés", "selected")}</p><div class="gd-import-meter" aria-hidden="true"><span style:width={`${jeux.length ? selection.size / jeux.length * 100 : 0}%`}></span></div></div>
         <div class="liste-jeux">
-          {#each jeux as j, i (j.appid)}
-            <label class="ligne-jeu" in:fly={{ y: 6, duration: 180, delay: Math.min(i, 20) * 12 }}>
-              <input type="checkbox" checked={selection.has(j.appid)} onchange={() => basculer(j.appid)} />
-              {j.nom}
+          {#each jeux as j (j.appid)}
+            <label class="ligne-jeu">
+              <input type="checkbox" disabled={saving || enCours} checked={selection.has(j.appid)} onchange={() => basculer(j.appid)} />
+              <span>{j.nom}</span>
             </label>
           {/each}
           {#if jeux.length === 0}
             <p class="placeholder-txt">{tr($langueApp, "Aucun jeu trouvé (profil privé ?).", "No games found (private profile?)")}</p>
           {/if}
         </div>
-        <button class="btn-importer" onclick={importer} disabled={selection.size === 0}>
-          Importer la sélection ({selection.size})
+        <button class="btn-importer gd-glossy-primary" onclick={importer} disabled={selection.size === 0 || saving || enCours}>
+          {saving ? tr($langueApp, "Enregistrement…", "Saving…") : tr($langueApp, `Importer la sélection (${selection.size})`, `Import selection (${selection.size})`)}
         </button>
       {/if}
     {/if}
   </div>
-</div>
+</dialog>
 
 <style>
-  .backdrop {
-    position: fixed;
-    inset: 0;
-    z-index: 50;
-    background: rgba(0, 0, 0, 0.5);
-    backdrop-filter: blur(3px);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: var(--space-4);
-  }
-
-  .dialog {
-    position: relative;
-    max-width: 420px;
-    width: 100%;
-    max-height: 80vh;
-    overflow-y: auto;
-    padding: var(--space-4);
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-2);
-  }
-
-  .fermer {
-    position: absolute;
-    top: var(--space-2);
-    right: var(--space-2);
-    background: transparent;
-    border: none;
-    color: var(--muted);
-    cursor: pointer;
-    padding: 4px;
-    border-radius: 6px;
-  }
-  .fermer:hover {
-    background: color-mix(in srgb, var(--input) 80%, transparent);
-  }
-
-  h2 {
-    font-family: var(--font-display);
-    font-size: 1.2rem;
-    font-weight: 700;
-    margin: 0 var(--space-4) var(--space-2) 0;
-    color: var(--text);
-  }
-
   .renvoi-options {
     color: var(--muted);
     font-size: 0.78rem;
@@ -167,7 +140,7 @@
     justify-content: center;
     gap: 6px;
     background: var(--accent);
-    color: var(--darkbg);
+    color: var(--on-accent);
     border: none;
     border-radius: var(--radius-sm);
     padding: 8px 14px;
@@ -184,7 +157,8 @@
   }
 
   .erreur {
-    color: var(--danger);
+    color: var(--studio-danger-ink,var(--danger));
+    overflow-wrap:anywhere;
     font-size: 0.82rem;
     margin: 0;
   }
@@ -225,9 +199,13 @@
     margin: 4px;
   }
 
+  .ligne-jeu span { min-width:0; overflow-wrap:anywhere; }
+  .ligne-jeu input { accent-color:var(--accent); flex:none; }
+  .ligne-jeu:focus-within { outline:1px solid var(--studio-outline,var(--accent)); }
   :global(.spin) {
     animation: spin 0.6s linear infinite;
   }
+  @media (prefers-reduced-motion: reduce), (forced-colors: active) { :global(.spin) { animation:none; } }
   @keyframes spin {
     to { transform: rotate(360deg); }
   }

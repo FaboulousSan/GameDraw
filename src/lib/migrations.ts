@@ -341,7 +341,21 @@ export function migrate<T>(kind: keyof typeof MIGRATIONS, data: unknown): T {
   if (kind === "config") {
     // Préserver les préférences déjà enregistrées : activer automatiquement
     // seulement pour les nouvelles installations, pas lors d'une migration.
+    // Separate delivery channels without resurrecting disabled legacy events.
+    d.notifierFinSession ??= true;
+    d.notifierSucces ??= true;
+    d.notifierFinSessionWindows ??= d.notifierFinSession;
+    d.notifierSuccesWindows ??= d.notifierSucces;
+    d.notifierMiseAJourInterne ??= true;
+    d.notifierMiseAJourWindows ??= true;
     d.updatesAutoCheck ??= false;
+    d.updatesAutoDownload ??= false;
+    d.updatesLastDownloadedTag ??= "";
+    d.updatesLastDownloadedPath ??= "";
+    if (!["portable", "nsis", "msi"].includes(String(d.updatesEdition))) d.updatesEdition = "unknown";
+    d.updatesEditionExe ??= "";
+    d.updatesLastDownloadedAsset ??= "";
+    d.updatesLastDownloadedExe ??= "";
     // Un fichier config.json existant ne vaut PAS consentement. Poser une seule fois la question.
     d.updatesConsentAnswered ??= false;
     d.updatesGithubRepo = "FaboulousSan/GameDraw";

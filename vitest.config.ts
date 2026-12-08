@@ -1,10 +1,14 @@
-import { defineConfig } from "vitest/config";
+import { configDefaults, defineConfig } from "vitest/config";
 
-// Les tests GameDraw sont des tests TypeScript purs. Ils n'ont pas besoin du
-// plugin Svelte de vite.config.ts ; les isoler évite aussi de charger une
-// configuration de plugin incompatible avec le Vite interne de Vitest.
+// Vitest et node:test sont deux moteurs distincts. Les deux suites CLI
+// sont exécutées par npm run test:node (et par DEV-AUTO), pas par Vitest.
 export default defineConfig({
   test: {
     environment: "node",
+    exclude: [
+      ...configDefaults.exclude,
+      "tools/collect-windows-release.test.mjs",
+      "tools/verify-cover-persistence.test.mjs",
+    ],
   },
 });

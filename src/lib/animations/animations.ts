@@ -1,4 +1,4 @@
-// Les 6 styles d'animation de tirage — manipulation DOM directe dans un
+// Les 20 styles d'animation de tirage — manipulation DOM directe dans un
 // conteneur fourni par l'appelant (pas des composants Svelte : ce sont des
 // séquences impératives courtes, portées telles quelles depuis la maquette
 // validée). Chaque fonction résout une fois la durée écoulée.
@@ -34,9 +34,63 @@ export const ANIMATION_STYLE_ORDER: AnimationStyleName[] = [
   "ascenseur", "machine", "neon", "coffre",
 ];
 
-function sleep(ms: number) {
-  return new Promise<void>((r) => setTimeout(r, ms));
+// Each draw owns its timers. Cancelling rejects pending waits so loops cannot
+// continue writing to detached DOM. No global timer monkey-patching.
+const CANCELLED = Symbol("animation cancelled");
+class AnimationScope {
+  private stopped = false;
+  private waits = new Map<number, (reason: unknown) => void>();
+  private intervals = new Set<number>();
+  private observer: MutationObserver | undefined;
+  private media = typeof window.matchMedia === "function" ? window.matchMedia("(prefers-reduced-motion: reduce)") : undefined;
+  private watchdog: number | undefined;
+  private check = () => {
+    if (!this.container.isConnected || document.hidden || this.media?.matches) this.cancel();
+  };
+  constructor(private container: HTMLElement, duration: number) {
+    try {
+      document.addEventListener("visibilitychange", this.check);
+      this.media?.addEventListener("change", this.check);
+      this.observer = new MutationObserver(this.check);
+      this.observer.observe(document.documentElement, { childList: true, subtree: true });
+      this.watchdog = window.setTimeout(() => this.cancel(), Math.min(60000, duration + 4000));
+      this.check();
+    } catch (error) {
+      this.cancel();
+      throw error;
+    }
+  }
+  get cancelled() { return this.stopped; }
+  sleep(ms: number): Promise<void> {
+    if (this.stopped) return Promise.reject(CANCELLED);
+    return new Promise((resolve, reject) => {
+      const id = window.setTimeout(() => { this.waits.delete(id); resolve(); }, Math.max(0, ms));
+      this.waits.set(id, reject);
+    });
+  }
+  interval(fn: () => void, ms: number) {
+    if (this.stopped) throw CANCELLED;
+    const id = window.setInterval(() => {
+      if (this.stopped) return;
+      try { fn(); } catch (error) { console.warn("Animation de tirage interrompue", error); this.cancel(); }
+    }, ms);
+    this.intervals.add(id); return id;
+  }
+  clearInterval(id: number) { window.clearInterval(id); this.intervals.delete(id); }
+  cancel() {
+    if (this.stopped) return;
+    this.stopped = true;
+    for (const [id, reject] of this.waits) { window.clearTimeout(id); reject(CANCELLED); }
+    this.waits.clear();
+    for (const id of this.intervals) window.clearInterval(id);
+    this.intervals.clear();
+    if (this.watchdog !== undefined) window.clearTimeout(this.watchdog);
+    this.observer?.disconnect();
+    document.removeEventListener("visibilitychange", this.check);
+    this.media?.removeEventListener("change", this.check);
+  }
 }
+const activeScopes = new WeakMap<HTMLElement, AnimationScope>();
 function clear(container: HTMLElement) {
   container.querySelectorAll(".anim-node").forEach((n) => n.remove());
 }
@@ -46,7 +100,7 @@ function mount(container: HTMLElement, el: HTMLElement) {
   return el;
 }
 
-async function roue(container: HTMLElement, duration: number) {
+async function roue(container: HTMLElement, scope: AnimationScope, duration: number) {
   const wrap = mount(container, document.createElement("div"));
   wrap.className = "wheel-wrap anim-node";
   wrap.innerHTML = `<div class="wheel-pointer"></div><div class="wheel"></div><div class="wheel-hub">🎲</div>`;
@@ -54,17 +108,17 @@ async function roue(container: HTMLElement, duration: number) {
   const turns = 4 + Math.random() * 3;
   const finalAngle = turns * 360 + Math.random() * 360;
   wheel.style.transition = `transform ${duration}ms cubic-bezier(.12,.71,.24,1)`;
-  await sleep(30);
+  await scope.sleep(30);
   wheel.style.transform = `rotate(${finalAngle}deg)`;
-  await sleep(duration);
+  await scope.sleep(duration);
 }
 
-async function bandeau(container: HTMLElement, duration: number, winner: string, sample: string[]) {
+async function bandeau(container: HTMLElement, scope: AnimationScope, duration: number, winner: string, sample: string[]) {
   const viewport = mount(container, document.createElement("div"));
   viewport.className = "bandeau-viewport anim-node";
   const list = document.createElement("div");
   list.className = "bandeau-list";
-  const itemH = 46;
+  const itemH = 44; // Same fixed height as CSS; no drift on long lists.
   const noms = [...sample, winner];
   noms.forEach((n) => {
     const it = document.createElement("div");
@@ -74,13 +128,13 @@ async function bandeau(container: HTMLElement, duration: number, winner: string,
   });
   viewport.appendChild(list);
   list.style.transform = "translateY(0)";
-  await sleep(30);
+  await scope.sleep(30);
   list.style.transition = `transform ${duration}ms cubic-bezier(.1,.85,.25,1)`;
   list.style.transform = `translateY(-${(noms.length - 1) * itemH}px)`;
-  await sleep(duration);
+  await scope.sleep(duration);
 }
 
-async function des(container: HTMLElement, duration: number) {
+async function des(container: HTMLElement, scope: AnimationScope, duration: number) {
   const row = mount(container, document.createElement("div"));
   row.className = "des-row anim-node";
   const faces = ["⚀", "⚁", "⚂", "⚃", "⚄", "⚅"];
@@ -92,18 +146,20 @@ async function des(container: HTMLElement, duration: number) {
     return d;
   });
   const stopTimes = [duration * 0.5, duration * 0.75, duration];
-  const intervals = dice.map((d) => setInterval(() => (d.textContent = faces[Math.floor(Math.random() * 6)]), 80));
+  const intervals = dice.map((d) => scope.interval(() => (d.textContent = faces[Math.floor(Math.random() * 6)]), 80));
   await Promise.all(
     dice.map((d, i) =>
-      sleep(stopTimes[i]).then(() => {
-        clearInterval(intervals[i]);
+      scope.sleep(stopTimes[i]).then(() => {
+        scope.clearInterval(intervals[i]);
         d.textContent = faces[Math.floor(Math.random() * 6)];
+        d.classList.add("de-stop");
       })
     )
   );
+  await scope.sleep(240); // Final dice highlight.
 }
 
-async function chenillard(container: HTMLElement, duration: number) {
+async function chenillard(container: HTMLElement, scope: AnimationScope, duration: number) {
   const row = mount(container, document.createElement("div"));
   row.className = "chenillard-row anim-node";
   const n = 12;
@@ -117,7 +173,7 @@ async function chenillard(container: HTMLElement, duration: number) {
   const growth = 1.12;
   while (elapsed < duration) {
     dots.forEach((d, i) => d.classList.toggle("on", i === pos));
-    await sleep(delay);
+    await scope.sleep(delay);
     elapsed += delay;
     pos = (pos + 1) % n;
     delay = Math.min(delay * growth, 260);
@@ -125,7 +181,7 @@ async function chenillard(container: HTMLElement, duration: number) {
   dots.forEach((d, i) => d.classList.toggle("on", i === pos));
 }
 
-async function cartes(container: HTMLElement, duration: number, winner: string, sample: string[]) {
+async function cartes(container: HTMLElement, scope: AnimationScope, duration: number, winner: string, sample: string[]) {
   const row = mount(container, document.createElement("div"));
   row.className = "cartes-row anim-node";
   const cards = Array.from({ length: 5 }, () => {
@@ -136,43 +192,45 @@ async function cartes(container: HTMLElement, duration: number, winner: string, 
     return c;
   });
   const stopTimes = [0.3, 0.5, 0.68, 0.84, 1].map((f) => f * duration);
-  const rand = () => sample[Math.floor(Math.random() * sample.length)];
-  const intervals = cards.map((c) => setInterval(() => (c.textContent = rand()), 90));
+  const rand = () => sample[Math.floor(Math.random() * sample.length)] ?? winner;
+  const intervals = cards.map((c) => scope.interval(() => (c.textContent = rand()), 90));
   await Promise.all(
     cards.map((c, i) =>
-      sleep(stopTimes[i]).then(() => {
-        clearInterval(intervals[i]);
+      scope.sleep(stopTimes[i]).then(() => {
+        scope.clearInterval(intervals[i]);
         c.textContent = i === cards.length - 1 ? winner : rand();
         c.classList.add("stopped");
+        if (i === cards.length - 1) c.classList.add("gagnante");
       })
     )
   );
+  await scope.sleep(240); // Winning card highlight.
 }
 
-async function vague(container: HTMLElement, duration: number) {
+async function vague(container: HTMLElement, scope: AnimationScope, duration: number) {
   const row = mount(container, document.createElement("div"));
   row.className = "vague-row anim-node";
   const bars = Array.from({ length: 10 }, () => {
     const b = document.createElement("div");
     b.className = "barre-vague";
-    b.style.height = "10px";
+    b.style.transform = "scaleY(.16)";
     row.appendChild(b);
     return b;
   });
   let elapsed = 0;
   const step = 60;
   while (elapsed < duration) {
-    bars.forEach((b) => (b.style.height = 8 + Math.random() * 62 + "px"));
-    await sleep(step);
+    bars.forEach((b) => (b.style.transform = `scaleY(${0.13 + Math.random() * 0.87})`));
+    await scope.sleep(step);
     elapsed += step;
   }
-  bars.forEach((b) => (b.style.height = 8 + Math.random() * 62 + "px"));
+  bars.forEach((b) => (b.style.transform = `scaleY(${0.13 + Math.random() * 0.87})`));
 }
 
-async function radar(container: HTMLElement, duration: number, winner: string, sample: string[]) {
+async function radar(container: HTMLElement, scope: AnimationScope, duration: number, winner: string, sample: string[]) {
   const scene = mount(container, document.createElement("div"));
   scene.className = "radar-scene anim-node";
-  scene.innerHTML = `<div class="radar-sweep"></div><div class="radar-nom">?</div>`;
+  scene.innerHTML = `<div class="radar-sweep"></div><div class="radar-reticle" aria-hidden="true"></div><div class="radar-nom">?</div>`;
   const sweep = scene.querySelector(".radar-sweep") as HTMLElement;
   const label = scene.querySelector(".radar-nom") as HTMLElement;
   const noms = [...sample, winner];
@@ -182,16 +240,19 @@ async function radar(container: HTMLElement, duration: number, winner: string, s
   while (elapsed < duration) {
     label.textContent = noms[i % noms.length];
     i++;
-    sweep.style.transition = `transform ${delay}ms linear`;
+    const step = Math.min(delay, duration - elapsed);
+    sweep.style.transition = `transform ${step}ms linear`;
     sweep.style.transform = `rotate(${i * 137}deg)`;
-    await sleep(delay);
-    elapsed += delay;
+    await scope.sleep(step);
+    elapsed += step;
     delay = Math.min(delay * growth, 420);
   }
   label.textContent = winner;
+  label.title = winner;
+  scene.classList.add("precision-settled");
 }
 
-async function pendule(container: HTMLElement, duration: number, winner: string, sample: string[]) {
+async function pendule(container: HTMLElement, scope: AnimationScope, duration: number, winner: string, sample: string[]) {
   const scene = mount(container, document.createElement("div"));
   scene.className = "pendule-scene anim-node";
   scene.innerHTML = `<div class="pendule-tige"></div><div class="pendule-nom">?</div>`;
@@ -199,22 +260,25 @@ async function pendule(container: HTMLElement, duration: number, winner: string,
   const label = scene.querySelector(".pendule-nom") as HTMLElement;
   const noms = [...sample, winner];
   const oscillations = 7;
+  const settle = Math.min(240, duration * 0.22);
+  const pas = (duration - settle) / oscillations;
   for (let i = 0; i < oscillations; i++) {
     const amplitude = 55 * (1 - i / oscillations);
     const angle = i % 2 === 0 ? amplitude : -amplitude;
-    const pas = duration / oscillations;
     label.textContent = noms[i % noms.length];
     tige.style.transition = `transform ${pas}ms ease-in-out`;
     tige.style.transform = `rotate(${angle}deg)`;
-    await sleep(pas);
+    await scope.sleep(pas);
   }
-  tige.style.transition = "transform 300ms ease-out";
+  tige.style.transition = `transform ${settle}ms ease-out`;
   tige.style.transform = "rotate(0deg)";
   label.textContent = winner;
-  await sleep(300);
+  label.title = winner;
+  await scope.sleep(settle);
+  scene.classList.add("precision-settled");
 }
 
-async function cascade(container: HTMLElement, duration: number, winner: string, sample: string[]) {
+async function cascade(container: HTMLElement, scope: AnimationScope, duration: number, winner: string, sample: string[]) {
   const row = mount(container, document.createElement("div"));
   row.className = "cascade-row anim-node";
   const noms = [...sample.slice(0, 3), winner];
@@ -223,61 +287,65 @@ async function cascade(container: HTMLElement, duration: number, winner: string,
     const tuile = document.createElement("div");
     tuile.className = "tuile-cascade";
     tuile.textContent = nom;
+    tuile.title = nom;
+    tuile.style.transitionDuration = `${Math.min(200, pas * 0.7)}ms`;
     row.appendChild(tuile);
-    await sleep(20);
+    const initial = Math.min(20, pas * 0.2);
+    await scope.sleep(initial);
     tuile.classList.add("posee");
-    await sleep(pas - 20);
+    await scope.sleep(pas - initial);
   }
   row.querySelectorAll(".tuile-cascade").forEach((t, i, all) => {
     t.classList.toggle("gagnante", i === all.length - 1);
   });
+  row.classList.add("precision-settled");
 }
 
-async function flip(container: HTMLElement, duration: number, winner: string, sample: string[]) {
+async function flip(container: HTMLElement, scope: AnimationScope, duration: number, winner: string, sample: string[]) {
   const scene = mount(container, document.createElement("div"));
   scene.className = "flip-scene anim-node";
-  scene.innerHTML = `<div class="flip-carte"><span class="flip-texte">?</span></div>`;
+  scene.innerHTML = `<div class="flip-carte"><span class="flip-texte flip-front">?</span><span class="flip-texte flip-back"></span></div>`;
   const carte = scene.querySelector(".flip-carte") as HTMLElement;
-  const texte = scene.querySelector(".flip-texte") as HTMLElement;
+  const faces = Array.from(scene.querySelectorAll<HTMLElement>(".flip-texte"));
   const noms = [...sample, winner];
-  let elapsed = 0, delay = 100;
-  const growth = 1.16;
-  let i = 0;
-  let face = false;
+  let elapsed = 0, delay = 100, turn = 0;
   while (elapsed < duration) {
-    face = !face;
-    carte.style.transition = `transform ${delay}ms ease-in-out`;
-    carte.style.transform = `rotateY(${face ? 180 : 360}deg)`;
-    await sleep(delay / 2);
-    texte.textContent = noms[i % noms.length];
-    i++;
-    await sleep(delay / 2);
-    elapsed += delay;
-    delay = Math.min(delay * growth, 380);
+    const step = Math.min(delay, duration - elapsed);
+    turn++;
+    faces[turn % 2].textContent = elapsed + step >= duration ? winner : noms[(turn - 1) % noms.length];
+    carte.style.transition = `transform ${step}ms ease-in-out`;
+    carte.style.transform = `rotateY(${turn * 180}deg)`;
+    await scope.sleep(step);
+    elapsed += step;
+    delay = Math.min(delay * 1.16, 380);
   }
-  texte.textContent = winner;
-  carte.style.transform = "rotateY(360deg)";
+  faces[turn % 2].textContent = winner;
+  scene.classList.add("cinematic-settled");
+  await scope.sleep(240);
 }
 
-async function rideau(container: HTMLElement, duration: number, winner: string) {
+async function rideau(container: HTMLElement, scope: AnimationScope, duration: number, winner: string) {
   const scene = mount(container, document.createElement("div"));
   scene.className = "rideau-scene anim-node";
   scene.innerHTML = `
-    <div class="rideau-nom">${winner}</div>
+    <div class="rideau-nom"></div>
     <div class="rideau-panneau rideau-gauche"></div>
     <div class="rideau-panneau rideau-droite"></div>
   `;
+  scene.querySelector(".rideau-nom")!.textContent = winner;
   const gauche = scene.querySelector(".rideau-gauche") as HTMLElement;
   const droite = scene.querySelector(".rideau-droite") as HTMLElement;
   const suspense = Math.max(duration - 500, 200);
-  await sleep(suspense);
+  await scope.sleep(suspense);
   gauche.style.transition = droite.style.transition = "transform 500ms cubic-bezier(.4,0,.2,1)";
   gauche.style.transform = "translateX(-100%)";
   droite.style.transform = "translateX(100%)";
-  await sleep(500);
+  await scope.sleep(500);
+  scene.classList.add("cinematic-settled");
+  await scope.sleep(240);
 }
 
-async function typewriter(container: HTMLElement, duration: number, winner: string, sample: string[]) {
+async function typewriter(container: HTMLElement, scope: AnimationScope, duration: number, winner: string, sample: string[]) {
   const scene = mount(container, document.createElement("div"));
   scene.className = "typewriter-scene anim-node";
   scene.innerHTML = `<span class="typewriter-texte"></span><span class="typewriter-curseur">|</span>`;
@@ -290,23 +358,27 @@ async function typewriter(container: HTMLElement, duration: number, winner: stri
     const tempsFrappe = pasParNom * 0.6;
     const delaiParLettre = tempsFrappe / Math.max(nom.length, 1);
     texte.textContent = "";
-    for (const lettre of nom) {
-      texte.textContent += lettre;
-      await sleep(delaiParLettre);
+    const glyphs = Array.from(nom);
+    const stride = Math.max(1, Math.ceil(glyphs.length / 48));
+    for (let i = stride; i < glyphs.length + stride; i += stride) {
+      texte.textContent = glyphs.slice(0, i).join("");
+      await scope.sleep(delaiParLettre * stride);
     }
     if (!estGagnant) {
-      await sleep(pasParNom * 0.15);
+      await scope.sleep(pasParNom * 0.15);
       const tempsEffacement = pasParNom * 0.25;
       const delaiEffacement = tempsEffacement / Math.max(nom.length, 1);
-      while (texte.textContent && texte.textContent.length > 0) {
-        texte.textContent = texte.textContent.slice(0, -1);
-        await sleep(delaiEffacement);
+      for (let i = Math.max(0, glyphs.length - stride); glyphs.length && i >= 0; i -= stride) {
+        texte.textContent = glyphs.slice(0, i).join("");
+        await scope.sleep(delaiEffacement * stride);
+        if (i === 0) break;
       }
+      texte.textContent = "";
     }
   }
 }
 
-async function domino(container: HTMLElement, duration: number, winner: string, sample: string[]) {
+async function domino(container: HTMLElement, scope: AnimationScope, duration: number, winner: string, sample: string[]) {
   const row = mount(container, document.createElement("div"));
   row.className = "domino-row anim-node";
   const noms = [...sample.slice(0, 4), winner];
@@ -314,18 +386,21 @@ async function domino(container: HTMLElement, duration: number, winner: string, 
     const t = document.createElement("div");
     t.className = "domino-tuile";
     t.textContent = nom;
+    t.title = nom;
     if (i === noms.length - 1) t.classList.add("gagnante");
     row.appendChild(t);
     return t;
   });
   const pas = duration / tuiles.length;
   for (const t of tuiles) {
+    t.style.transitionDuration = `${Math.min(220, pas)}ms`;
     t.classList.add("tombe");
-    await sleep(pas);
+    await scope.sleep(pas);
   }
+  row.classList.add("precision-settled");
 }
 
-async function spirale(container: HTMLElement, duration: number, winner: string, sample: string[]) {
+async function spirale(container: HTMLElement, scope: AnimationScope, duration: number, winner: string, sample: string[]) {
   const scene = mount(container, document.createElement("div"));
   scene.className = "spirale-scene anim-node";
   const noms = [...sample.slice(0, 5), winner];
@@ -339,7 +414,7 @@ async function spirale(container: HTMLElement, duration: number, winner: string,
     scene.appendChild(el);
     return el;
   });
-  await sleep(30);
+  await scope.sleep(30);
   const pas = duration / items.length;
   for (let i = 0; i < items.length; i++) {
     items.forEach((el, j) => {
@@ -353,11 +428,11 @@ async function spirale(container: HTMLElement, duration: number, winner: string,
         el.style.transform = "translate(0, 0) scale(1.3)";
       }
     });
-    await sleep(pas);
+    await scope.sleep(pas);
   }
 }
 
-async function pulsation(container: HTMLElement, duration: number, winner: string, sample: string[]) {
+async function pulsation(container: HTMLElement, scope: AnimationScope, duration: number, winner: string, sample: string[]) {
   const scene = mount(container, document.createElement("div"));
   scene.className = "pulsation-scene anim-node";
   scene.innerHTML = `<div class="pulsation-cercle"><span class="pulsation-nom">?</span></div>`;
@@ -372,9 +447,9 @@ async function pulsation(container: HTMLElement, duration: number, winner: strin
     i++;
     cercle.style.transition = `transform ${delay * 0.5}ms ease-out`;
     cercle.style.transform = "scale(1.18)";
-    await sleep(delay * 0.5);
+    await scope.sleep(delay * 0.5);
     cercle.style.transform = "scale(1)";
-    await sleep(delay * 0.5);
+    await scope.sleep(delay * 0.5);
     elapsed += delay;
     delay = Math.min(delay * growth, 460);
   }
@@ -382,7 +457,7 @@ async function pulsation(container: HTMLElement, duration: number, winner: strin
   cercle.style.transform = "scale(1.25)";
 }
 
-async function faisceau(container: HTMLElement, duration: number, winner: string, sample: string[]) {
+async function faisceau(container: HTMLElement, scope: AnimationScope, duration: number, winner: string, sample: string[]) {
   const row = mount(container, document.createElement("div"));
   row.className = "faisceau-row anim-node";
   const noms = [...sample.slice(0, 4), winner];
@@ -397,7 +472,7 @@ async function faisceau(container: HTMLElement, duration: number, winner: string
   const growth = 1.16;
   while (elapsed < duration) {
     items.forEach((el, i) => el.classList.toggle("eclaire", i === pos));
-    await sleep(delay);
+    await scope.sleep(delay);
     elapsed += delay;
     pos = (pos + 1) % items.length;
     delay = Math.min(delay * growth, 300);
@@ -406,7 +481,7 @@ async function faisceau(container: HTMLElement, duration: number, winner: string
 }
 
 
-async function ascenseur(container: HTMLElement, duration: number, winner: string, sample: string[]) {
+async function ascenseur(container: HTMLElement, scope: AnimationScope, duration: number, winner: string, sample: string[]) {
   // Défilement vertical continu qui décélère, façon compteur mécanique.
   const scene = mount(container, document.createElement("div"));
   scene.className = "ascenseur-scene anim-node";
@@ -427,16 +502,16 @@ async function ascenseur(container: HTMLElement, duration: number, winner: strin
   const hauteurItem = 34;
   const cible = (suite.length - 1) * hauteurItem;
   piste.style.transition = `transform ${duration}ms cubic-bezier(.16,.9,.3,1)`;
-  await sleep(20);
+  await scope.sleep(20);
   piste.style.transform = `translateY(-${cible}px)`;
-  await sleep(duration);
+  await scope.sleep(duration);
 }
 
-async function machine(container: HTMLElement, duration: number, winner: string, sample: string[]) {
+async function machine(container: HTMLElement, scope: AnimationScope, duration: number, winner: string, sample: string[]) {
   // Jetons qui tombent dans une fente, le dernier est le gagnant.
   const scene = mount(container, document.createElement("div"));
   scene.className = "machine-scene anim-node";
-  scene.innerHTML = `<div class="machine-fente"><span class="machine-nom">?</span></div>`;
+  scene.innerHTML = `<div class="machine-slot" aria-hidden="true"></div><div class="machine-fente"><span class="machine-nom">?</span></div>`;
   const fente = scene.querySelector(".machine-fente") as HTMLElement;
   const label = scene.querySelector(".machine-nom") as HTMLElement;
 
@@ -448,21 +523,29 @@ async function machine(container: HTMLElement, duration: number, winner: string,
     i++;
     fente.style.transition = "none";
     fente.style.transform = "translateY(-16px)";
-    await sleep(16);
-    fente.style.transition = `transform ${delay * 0.7}ms cubic-bezier(.3,1.5,.5,1)`;
+    const step = Math.min(delay, duration - elapsed);
+    const initial = Math.min(16, step * 0.2);
+    await scope.sleep(initial);
+    fente.style.transition = `transform ${(step - initial) * 0.7}ms cubic-bezier(.3,1.5,.5,1)`;
     fente.style.transform = "translateY(0)";
-    await sleep(delay);
-    elapsed += delay;
+    await scope.sleep(step - initial);
+    elapsed += step;
     delay = Math.min(delay * 1.15, 400);
   }
   label.textContent = winner;
+  label.title = winner;
+  scene.classList.add("precision-settled");
 }
 
-async function neon(container: HTMLElement, duration: number, winner: string) {
+async function neon(container: HTMLElement, scope: AnimationScope, duration: number, winner: string) {
   // Lettres qui s'allument une à une, avec grésillement final.
   const scene = mount(container, document.createElement("div"));
   scene.className = "neon-scene anim-node";
-  const lettres = [...winner].map((ch) => {
+  if (!winner) return;
+  const glyphs = Array.from(winner);
+  const stride = Math.max(1, Math.ceil(glyphs.length / 48));
+  const groups = Array.from({ length: Math.ceil(glyphs.length / stride) }, (_, i) => glyphs.slice(i * stride, (i + 1) * stride).join(""));
+  const lettres = groups.map((ch) => {
     const el = document.createElement("span");
     el.className = "neon-lettre";
     el.textContent = ch === " " ? "\u00a0" : ch;
@@ -470,42 +553,37 @@ async function neon(container: HTMLElement, duration: number, winner: string) {
     return el;
   });
 
-  // 70% du temps pour allumer, 30% pour le grésillement — sans ça, un nom
-  // long allumerait ses lettres trop lentement pour rester lisible.
-  const tempsAllumage = duration * 0.7;
-  const pas = tempsAllumage / Math.max(lettres.length, 1);
+  // Allumage progressif, puis reflet unique : pas de clignotement rapide.
+  const pas = duration * 0.8 / Math.max(lettres.length, 1);
   for (const el of lettres) {
     el.classList.add("allumee");
-    await sleep(pas);
+    await scope.sleep(pas);
   }
-  const finGrésillement = Date.now() + duration * 0.3;
-  while (Date.now() < finGrésillement) {
-    const el = lettres[Math.floor(Math.random() * lettres.length)];
-    el.classList.remove("allumee");
-    await sleep(45);
-    el.classList.add("allumee");
-    await sleep(70);
-  }
+  await scope.sleep(duration * 0.2);
+  scene.classList.add("cinematic-settled");
+  await scope.sleep(240);
 }
 
-async function coffre(container: HTMLElement, duration: number, winner: string) {
+async function coffre(container: HTMLElement, scope: AnimationScope, duration: number, winner: string) {
   // Coffre qui tremble puis s'ouvre sur le résultat.
   const scene = mount(container, document.createElement("div"));
   scene.className = "coffre-scene anim-node";
   scene.innerHTML = `
-    <div class="coffre-couvercle">🎁</div>
-    <div class="coffre-nom">${winner}</div>
+    <div class="coffre-objet" aria-hidden="true"><div class="coffre-lueur"></div><div class="coffre-couvercle"></div><div class="coffre-base"><i></i></div></div>
+    <div class="coffre-nom"></div>
   `;
   const couvercle = scene.querySelector(".coffre-couvercle") as HTMLElement;
   const nom = scene.querySelector(".coffre-nom") as HTMLElement;
+  nom.textContent = winner;
 
   const suspense = Math.max(duration - 450, 250);
-  couvercle.classList.add("tremble");
-  await sleep(suspense);
-  couvercle.classList.remove("tremble");
+  scene.classList.add("coffre-suspense");
+  await scope.sleep(suspense);
+  scene.classList.remove("coffre-suspense");
+  scene.classList.add("cinematic-settled");
   couvercle.classList.add("ouvert");
   nom.classList.add("visible");
-  await sleep(450);
+  await scope.sleep(450);
 }
 
 export interface PlayAnimationArgs {
@@ -516,31 +594,55 @@ export interface PlayAnimationArgs {
   sample: string[];
 }
 
-export const drawAnimations: Record<AnimationStyleName, (args: PlayAnimationArgs) => Promise<void>> = {
-  roue: ({ container, duration }) => roue(container, duration),
-  bandeau: ({ container, duration, winner, sample }) => bandeau(container, duration, winner, sample),
-  des: ({ container, duration }) => des(container, duration),
-  chenillard: ({ container, duration }) => chenillard(container, duration),
-  cartes: ({ container, duration, winner, sample }) => cartes(container, duration, winner, sample),
-  vague: ({ container, duration }) => vague(container, duration),
-  radar: ({ container, duration, winner, sample }) => radar(container, duration, winner, sample),
-  pendule: ({ container, duration, winner, sample }) => pendule(container, duration, winner, sample),
-  cascade: ({ container, duration, winner, sample }) => cascade(container, duration, winner, sample),
-  flip: ({ container, duration, winner, sample }) => flip(container, duration, winner, sample),
-  rideau: ({ container, duration, winner }) => rideau(container, duration, winner),
-  typewriter: ({ container, duration, winner, sample }) => typewriter(container, duration, winner, sample),
-  domino: ({ container, duration, winner, sample }) => domino(container, duration, winner, sample),
-  spirale: ({ container, duration, winner, sample }) => spirale(container, duration, winner, sample),
-  pulsation: ({ container, duration, winner, sample }) => pulsation(container, duration, winner, sample),
-  faisceau: ({ container, duration, winner, sample }) => faisceau(container, duration, winner, sample),
-  ascenseur: ({ container, duration, winner, sample }) => ascenseur(container, duration, winner, sample),
-  machine: ({ container, duration, winner, sample }) => machine(container, duration, winner, sample),
-  neon: ({ container, duration, winner }) => neon(container, duration, winner),
-  coffre: ({ container, duration, winner }) => coffre(container, duration, winner),
+const recipes: Record<AnimationStyleName, (args: PlayAnimationArgs, scope: AnimationScope) => Promise<void>> = {
+  roue: ({ container, duration }, scope) => roue(container, scope, duration),
+  bandeau: ({ container, duration, winner, sample }, scope) => bandeau(container, scope, duration, winner, sample),
+  des: ({ container, duration }, scope) => des(container, scope, duration),
+  chenillard: ({ container, duration }, scope) => chenillard(container, scope, duration),
+  cartes: ({ container, duration, winner, sample }, scope) => cartes(container, scope, duration, winner, sample),
+  vague: ({ container, duration }, scope) => vague(container, scope, duration),
+  radar: ({ container, duration, winner, sample }, scope) => radar(container, scope, duration, winner, sample),
+  pendule: ({ container, duration, winner, sample }, scope) => pendule(container, scope, duration, winner, sample),
+  cascade: ({ container, duration, winner, sample }, scope) => cascade(container, scope, duration, winner, sample),
+  flip: ({ container, duration, winner, sample }, scope) => flip(container, scope, duration, winner, sample),
+  rideau: ({ container, duration, winner }, scope) => rideau(container, scope, duration, winner),
+  typewriter: ({ container, duration, winner, sample }, scope) => typewriter(container, scope, duration, winner, sample),
+  domino: ({ container, duration, winner, sample }, scope) => domino(container, scope, duration, winner, sample),
+  spirale: ({ container, duration, winner, sample }, scope) => spirale(container, scope, duration, winner, sample),
+  pulsation: ({ container, duration, winner, sample }, scope) => pulsation(container, scope, duration, winner, sample),
+  faisceau: ({ container, duration, winner, sample }, scope) => faisceau(container, scope, duration, winner, sample),
+  ascenseur: ({ container, duration, winner, sample }, scope) => ascenseur(container, scope, duration, winner, sample),
+  machine: ({ container, duration, winner, sample }, scope) => machine(container, scope, duration, winner, sample),
+  neon: ({ container, duration, winner }, scope) => neon(container, scope, duration, winner),
+  coffre: ({ container, duration, winner }, scope) => coffre(container, scope, duration, winner),
 };
+
+export const drawAnimations = Object.fromEntries(ANIMATION_STYLE_ORDER.map(style => [style, async (args: PlayAnimationArgs) => {
+  const { container } = args;
+  clearAnimationNodes(container);
+  const duration = Number.isFinite(args.duration) ? Math.min(55000, Math.max(1, args.duration)) : 1000;
+  const scope = new AnimationScope(container, duration);
+  activeScopes.set(container, scope);
+  let failed = false;
+  try {
+    if (!scope.cancelled) await recipes[style]({ ...args, duration }, scope);
+  } catch (error) {
+    if (error !== CANCELLED) { failed = true; throw error; }
+  } finally {
+    const cancelled = scope.cancelled;
+    scope.cancel();
+    if (activeScopes.get(container) === scope) {
+      activeScopes.delete(container);
+      if (cancelled || failed) clear(container);
+      else container.querySelectorAll(".anim-node").forEach(node => node.classList.add("motion-settled"));
+    }
+  }
+}])) as Record<AnimationStyleName, (args: PlayAnimationArgs) => Promise<void>>;
 
 /** Retire tous les nœuds DOM injectés par une animation (à appeler avant
  * d'en rejouer une autre, et après la fin de celle en cours). */
 export function clearAnimationNodes(container: HTMLElement) {
+  activeScopes.get(container)?.cancel();
+  activeScopes.delete(container);
   clear(container);
 }

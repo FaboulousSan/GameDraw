@@ -10,6 +10,7 @@
   } = $props();
   // Associer les états au chemin courant : un téléchargement asynchrone d'une
   // ancienne jaquette ne doit jamais remplacer/masquer la suivante.
+  let coverRequest: AbortController | null = null;
   let failedSource = $state<string | null>(null);
   let fallback = $state<{ source: string; url: string } | null>(null);
   let fallbackTriedFor = $state<string | null>(null);
@@ -34,43 +35,49 @@
   // Important : si l'image change, l'ancien état d'échec ne doit pas persister.
   $effect(() => {
     void path;
+    const request = new AbortController();
+    coverRequest = request;
     failedSource = null;
     fallback = null;
     fallbackTriedFor = null;
+    return () => { request.abort(); if (coverRequest === request) coverRequest = null; };
   });
 
   async function handleError(event: Event) {
     const requestedPath = path;
+    const request = coverRequest;
     const failingUrl = (event.currentTarget as HTMLImageElement | null)?.getAttribute("src");
     // Les événements load/error arrivent parfois après un changement rapide de jeu.
-    if (!requestedPath || failingUrl !== src) return;
+    if (!request || request.signal.aborted || !requestedPath || failingUrl !== src) return;
     const requestedCover = classifyCoverSource(requestedPath);
     if (requestedCover.kind === "local" && fallbackTriedFor !== requestedPath) {
       fallbackTriedFor = requestedPath;
       try {
         // Secours natif : uniquement un fichier GameDraw autorisé côté Rust.
-        const url = await api.readCoverDataUrl(requestedCover.value);
-        if (path === requestedPath) fallback = { source: requestedPath, url };
+        const url = await api.readCoverDataUrl(requestedCover.value, request.signal);
+        if (!request.signal.aborted && path === requestedPath) fallback = { source: requestedPath, url };
         return;
       } catch {
         // Ancien fichier supprimé/invalide : laisser apparaître le placeholder.
       }
     }
-    if (path === requestedPath) failedSource = requestedPath;
+    if (!request.signal.aborted && path === requestedPath) failedSource = requestedPath;
   }
 
 </script>
 
 {#if src && !failed}
-  <span class="gamedraw-cover-frame" class:result={variant === "result"} class:preview={variant === "preview"} class:detail={variant === "detail"}>
+  <span class="gamedraw-cover-frame" class:card={variant === "card"} class:result={variant === "result"} class:preview={variant === "preview"} class:detail={variant === "detail"}>
     <!-- Remplissage visuel purement décoratif : seule cette copie est floutée/recadrée.
          L'image originale au premier plan reste TOUJOURS intégralement visible. -->
-    <img class="gamedraw-cover-ambient" src={src} alt="" aria-hidden="true" decoding="async" loading="lazy" referrerpolicy="no-referrer" />
+    {#if variant === "detail" || variant === "result"}
+      <img class="gamedraw-cover-ambient" src={src} alt="" aria-hidden="true" decoding="async" loading="lazy" referrerpolicy="no-referrer" />
+    {/if}
     <img class="gamedraw-cover-image" class:result={variant === "result"} class:preview={variant === "preview"} class:detail={variant === "detail"} src={src} alt={alt} loading={variant === "detail" || variant === "preview" ? "eager" : "lazy"} decoding="async" referrerpolicy="no-referrer" onerror={handleError} />
   </span>
 {:else}
-  <span class="gamedraw-cover-placeholder" class:detail={variant === "detail"} class:preview={variant === "preview"} title={path ? "Jaquette indisponible — sélectionne une autre image" : alt}>
-    {alt.trim().slice(0, 1).toUpperCase() || "🎮"}
+  <span class="gamedraw-cover-placeholder" class:detail={variant === "detail"} class:preview={variant === "preview"} role="img" aria-label={alt} title={path ? "Jaquette indisponible — sélectionne une autre image" : alt}>
+    <span class="placeholder-mark" aria-hidden="true">{alt.trim().slice(0, 1).toUpperCase() || "G"}</span>
   </span>
 {/if}
 
@@ -100,6 +107,11 @@
   .gamedraw-cover-frame.detail {
     height: auto;
     aspect-ratio: auto;
+  }
+  /* Grids use a satin matte rather than a second decoded/filtered image. */
+  .gamedraw-cover-frame.card {
+    background: radial-gradient(ellipse at 50% 0%, color-mix(in srgb, var(--accent) 12%, transparent), transparent 70%), linear-gradient(155deg, var(--studio-top, var(--card)), var(--input) 58%, var(--studio-bottom, var(--card)));
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--border) 80%, transparent);
   }
   .gamedraw-cover-frame.preview { width: 32px; height: 44px; border-radius: 4px; }
   .gamedraw-cover-frame.result { width: 110px; height: 150px; border-radius: var(--radius-sm); border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent); box-shadow: 0 8px 24px rgba(0,0,0,.35); }
@@ -153,6 +165,8 @@
     font-weight: 700;
     color: var(--muted);
   }
+  .placeholder-mark { display: grid; place-items: center; width: 52%; max-width: 72px; aspect-ratio: 1; border-radius: 28%; border: 1px solid var(--border); background: linear-gradient(145deg, var(--studio-top, var(--card)), var(--studio-bottom, var(--input))); color: var(--studio-ink, var(--text)); box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 12%, transparent); }
+  .gamedraw-cover-placeholder.preview .placeholder-mark { width: 100%; }
   .gamedraw-cover-placeholder.detail { font-size: 2.5rem; aspect-ratio: 2 / 3; }
   .gamedraw-cover-placeholder.preview { flex: 0 0 32px; width: 32px; height: 32px; font-size: 1rem; }
 </style>

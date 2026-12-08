@@ -1,6 +1,54 @@
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { createDownloadController, type DownloadEvent } from "./update-download";
+export const updateDownloadState = createDownloadController({
+  listen: handler => listen<DownloadEvent>("gamedraw:update-download-progress", event => handler(event.payload)),
+  download: ({repository, tag, assetName, digest, size, channel}, requestId) => invoke<string>("github_release_download", {repository, tag, assetName, expectedDigest: digest, expectedSize: size, channel, requestId}),
+});
+import type { RecoveryReport } from "./recovery-report";
 import type { AppConfig, Badges, DrawSession, GameLibrary, Historique, Platform } from "./types";
 import { migrate } from "./migrations";
+import { WriteQueue, jsonSnapshot } from "./write-queue.mjs";
+import { createCoverReadPool } from "./cover-read-pool.mjs";
+import { enqueueDrawCommit } from "./draw-commit.mjs";
+
+const writes = new WriteQueue();
+const coverReads = createCoverReadPool(path => invoke<string>("read_cover_data_url", { path }));
+export const persistenceStatus = () => writes.status();
+export const finishWindowClose = (quit: boolean, failedSaves: string[], sealed: boolean) =>
+  writes.whenClosing(() => invoke<void>("finish_window_close", { quit }), failedSaves, sealed);
+export const checkPersistence = () => writes.check();
+export const updateHandoffReserved = () => writes.reserved;
+export const compositeActive = () => writes.compositeActive;
+export const withComposite = <T>(task: () => Promise<T>): Promise<T> => writes.composite(async () => {
+  await invoke<void>("begin_composite_operation");
+  try { return await task(); }
+  finally { await invoke<void>("end_composite_operation"); }
+});
+// The single native import command takes an exclusive gate itself, unlike
+// the shared native lease used by multi-command composites.
+export const withArchiveImport = <T>(task: () => Promise<T>): Promise<T> => writes.composite(task);
+export const testUpdateHandoff = () => writes.whenIdle(() => invoke<void>("probe_update_handoff"));
+export const installQualifiedUpdate = (request: { path: string; tag: string; assetName: string; expectedDigest: string; expectedSize: number }) =>
+  writes.whenHandoff(async () => {
+    await invoke<void>("install_cached_qualified_update", request);
+    return { status: "exitRequested" as const };
+  });
+// Strict update reservation: unlike normal close, no recovery override.
+export const finishPortableHandoff = (request: { tag: string; assetName: string; expectedDigest: string; expectedSize: number }) =>
+  writes.whenHandoff(() => invoke<{status: "exitRequested"} | {status: "rejected"; message: string}>("finish_signed_portable_handoff", request));
+export const nativePersistenceStatus = () => invoke<{ active: number; exclusive: boolean; sealed: boolean }>("native_persistence_status");
+function save<T>(key: string, command: string, args: Record<string, unknown>): Promise<T> {
+  try {
+    const snapshot = jsonSnapshot(args);
+    return writes.run(() => invoke<T>(command, snapshot), key);
+  } catch (error) {
+    return writes.run<T>(() => Promise.reject(error), key);
+  }
+}
+function ordered<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+  return writes.run(() => invoke<T>(command, args));
+}
 
 // Fine couche au-dessus de `invoke` : noms de commandes Rust centralisés,
 // signatures typées, et TOUTE lecture disque passe par migrate() pour
@@ -9,33 +57,48 @@ import { migrate } from "./migrations";
 // Le backend Rust ne fait plus que de l'I/O disque (load/save) — la logique
 // de tirage vit côté TS dans draw.ts.
 
+export type WindowsNotificationStatus = "installed" | "portable-ready" | "portable-unregistered" | "development" | "unsupported";
+
+export type WindowsNotificationPolicy = "enabled" | "blocked-app" | "blocked-user" | "blocked-policy" | "blocked-manifest" | "unknown" | "not-ready";
+
 export const api = {
+  windowsNotificationStatus: () => invoke<WindowsNotificationStatus>("windows_notification_status"),
+  windowsNotificationPolicy: () => invoke<WindowsNotificationPolicy>("windows_notification_policy"),
+  windowsNotificationOpenSettings: () => invoke<void>("windows_notification_open_settings"),
+  windowsNotificationConfigure: (enable: boolean) => invoke<WindowsNotificationStatus>("windows_notification_configure", { enable }),
+  windowsNotificationSend: (title: string, body: string) => invoke<void>("windows_notification_send", { title, body }),
+  updateExecutablePath: () => invoke<string>("update_executable_path"),
+  updateRuntimeEdition: () => invoke<import("./github-updates").RuntimeEdition>("update_runtime_edition"),
+  githubDownloadMatches: (path: string, digest: string, size: number) => invoke<boolean>("github_download_matches", { path, digest, size }),
   githubReleaseCheck: (repository: string, channel: "stable" | "beta", currentVersion: string): Promise<GithubRelease | null> =>
     invoke("github_release_check", { repository, channel, currentVersion }),
-  githubReleaseDownload: (repository: string, tag: string, assetName: string): Promise<string> =>
-    invoke("github_release_download", { repository, tag, assetName }),
-  configExists: () => invoke<boolean>("config_exists"),
+  githubReleaseDownload: updateDownloadState.start,
+  configExists: () => ordered<boolean>("config_exists"),
   loadConfig: async (): Promise<AppConfig> =>
-    migrate<AppConfig>("config", await invoke("load_config")),
-  saveConfig: (config: AppConfig) => invoke<void>("save_config", { config }),
+    migrate<AppConfig>("config", await ordered<unknown>("load_config")),
+  saveConfig: (config: AppConfig) => save<void>("config", "save_config", { config }),
 
-  listPlatforms: () => invoke<Platform[]>("list_platforms"),
-  savePlatforms: (platforms: Platform[]) => invoke<void>("save_platforms", { platforms }),
+  listPlatforms: () => ordered<Platform[]>("list_platforms"),
+  savePlatforms: (platforms: Platform[]) => save<void>("platforms", "save_platforms", { platforms }),
 
   loadGames: async (platformId: string): Promise<GameLibrary> =>
-    migrate<GameLibrary>("library", await invoke("load_games", { platformId })),
-  saveGames: (library: GameLibrary) => invoke<void>("save_games", { library }),
+    migrate<GameLibrary>("library", await ordered<unknown>("load_games", { platformId })),
+  saveGames: (library: GameLibrary) => save<void>(`library:${library.platformId}`, "save_games", { library }),
+
+  // One queue entry; the native gate and redo journal protect all three files.
+  commitDraw: (library: GameLibrary, session: DrawSession, historique: Historique) =>
+    enqueueDrawCommit(writes, transaction => invoke<void>("commit_draw", { transaction }), library, session, historique),
 
   loadSession: async (): Promise<DrawSession> =>
-    migrate<DrawSession>("session", await invoke("load_session")),
-  saveSession: (session: DrawSession) => invoke<void>("save_session", { session }),
+    migrate<DrawSession>("session", await ordered<unknown>("load_session")),
+  saveSession: (session: DrawSession) => save<void>("session", "save_session", { session }),
 
   loadHistorique: async (): Promise<Historique> =>
-    migrate<Historique>("historique", await invoke("load_historique")),
-  saveHistorique: (historique: Historique) => invoke<void>("save_historique", { historique }),
+    migrate<Historique>("historique", await ordered<unknown>("load_historique")),
+  saveHistorique: (historique: Historique) => save<void>("historique", "save_historique", { historique }),
 
-  loadBadges: async (): Promise<Badges> => migrate<Badges>("badges", await invoke("load_badges")),
-  saveBadges: (badges: Badges) => invoke<void>("save_badges", { badges }),
+  loadBadges: async (): Promise<Badges> => migrate<Badges>("badges", await ordered<unknown>("load_badges")),
+  saveBadges: (badges: Badges) => save<void>("badges", "save_badges", { badges }),
 
   /** Journalise un message dans error.log (même fichier que le backend). */
   logError: (message: string) => invoke<void>("log_error", { message }),
@@ -46,15 +109,15 @@ export const api = {
   /** Télécharge une jaquette RAWG et la copie dans le dossier de données ;
    * retourne le chemin local (jamais l'URL distante gardée telle quelle). */
   downloadCover: (platformId: string, gameId: string, url: string) =>
-    invoke<string>("download_cover", { platformId, gameId, url }),
+    ordered<string>("download_cover", { platformId, gameId, url }),
   /** Copie un fichier local choisi via le sélecteur de fichier dans le
    * dossier de données ; retourne le chemin copié. */
-  readCoverDataUrl: (path: string) => invoke<string>("read_cover_data_url", { path }),
+  readCoverDataUrl: (path: string, signal?: AbortSignal) => coverReads.read(path, signal),
   saveLocalCover: (platformId: string, gameId: string, sourcePath: string) =>
-    invoke<string>("save_local_cover", { platformId, gameId, sourcePath }),
+    ordered<string>("save_local_cover", { platformId, gameId, sourcePath }),
   /** Image copiée par l'utilisateur (sans automatisation ni scraping de site). */
   saveClipboardCover: (platformId: string, gameId: string, imageBase64: string) =>
-    invoke<string>("save_clipboard_cover", { platformId, gameId, imageBase64 }),
+    ordered<string>("save_clipboard_cover", { platformId, gameId, imageBase64 }),
 
   /** Import Steam — entièrement côté Rust, même principe que RAWG. */
   steamOwnedGames: (apiKey: string, steamId: string) =>
@@ -62,12 +125,15 @@ export const api = {
 
   /** Export d'une bibliothèque (jeux + jaquettes) en .zip portable. */
   exportLibraryZip: (platformId: string, destPath: string) =>
-    invoke<void>("export_library_zip", { platformId, destPath }),
-  /** Import d'un .zip exporté par GameDraw — retourne les jeux importés
-   * (nouveaux identifiants, jaquettes déjà copiées localement), à fusionner
-   * dans la bibliothèque cible côté frontend (dédoublonnage par nom). */
-  importLibraryZip: (platformId: string, sourcePath: string) =>
-    invoke<GameLibrary>("import_library_zip", { platformId, sourcePath }),
+    writes.backup(() => invoke<void>("export_library_zip", { platformId, destPath })),
+  /** Native commit returns the entire persisted library, not a second save. */
+  importLibraryZip: (platformId: string, sourcePath: string, apply: (library: GameLibrary) => void) =>
+    writes.importArchive(() => invoke<{status: "committed"; result: {library: GameLibrary; added: number; ignored: number}} | {status: "rejected"; message: string}>("import_library_zip", { platformId, sourcePath }), result => {
+      const library = migrate<GameLibrary>("library", result.library);
+      if (library.platformId !== platformId || !Array.isArray(library.jeux) || !Number.isSafeInteger(result.added) || !Number.isSafeInteger(result.ignored) || result.added < 0 || result.ignored < 0) throw new Error("Résultat d’import incohérent ; redémarre GameDraw.");
+      apply(library);
+      return { added: result.added, ignored: result.ignored };
+    }),
 
   /** Lit un fichier texte choisi par l'utilisateur (import CSV) — en Rust,
    * pas via le plugin fs JS (évite un scope de permission supplémentaire). */
@@ -79,12 +145,15 @@ export const api = {
    * (chiffrement AES-256 si renseigné). */
   /** IRRÉVERSIBLE — efface toutes les données. Double confirmation exigée
    * côté appelant avant d'appeler ceci. */
-  effacerToutesDonnees: () => invoke<void>("effacer_toutes_donnees"),
+  effacerToutesDonnees: () => writes.replaceAndSeal(() => invoke<void>("effacer_toutes_donnees"), true),
 
-  exportBackup: (destPath: string, password?: string) => invoke<void>("export_backup", { destPath, password: password || null }),
+  inspectLibraryRecovery: () => writes.backup(() => invoke<RecoveryReport>("inspect_library_recovery")),
+
+  exportBackup: (destPath: string, password?: string) => writes.backup(() => invoke<void>("export_backup", { destPath, password: password || null })),
   /** Restauration par staging ; les données précédentes restent en copie
    * à côté du dossier actif. Un redémarrage est requis après réussite. */
-  importBackup: (sourcePath: string, password?: string) => invoke<string>("import_backup", { sourcePath, password: password || null }),
+  importBackup: (sourcePath: string, password?: string) => writes.replaceAndSeal(() => invoke<string>("import_backup", { sourcePath, password: password || null }),
+    async () => (await invoke<boolean>("can_resume_after_restore_error")) !== true),
   quitAfterRestore: () => invoke<void>("quitter_apres_restauration"),
 
   /** Recherche de jaquette SANS clé API (endpoint public Steam Store,
@@ -93,13 +162,14 @@ export const api = {
   steamStoreSearch: (query: string) => invoke<RawgGame[]>("steam_store_search", { query }),
   /** Jaquette Steam officielle sans clé, meilleure variante disponible ; erreur explicite si absente. */
   downloadSteamCover: (platformId: string, gameId: string, steamAppId: number) =>
-    invoke<string>("download_steam_cover", { platformId, gameId, steamAppId }),
+    ordered<string>("download_steam_cover", { platformId, gameId, steamAppId }),
 
   /** Recherche de jaquette via SteamGridDB (clé requise) — en complément du
    * lien "fenêtre intégrée" (sans clé) proposé dans la Fiche du jeu. */
   steamgriddbSearch: (apiKey: string, query: string) => invoke<RawgGame[]>("steamgriddb_search", { apiKey, query }),
 
   /** HF5 — SteamGridDB : recherche de jeux puis galerie paginée, sans WebView tierce. */
+  steamgriddbPublicGridImage: (pageUrl: string) => invoke<string>("steamgriddb_public_grid_image", { pageUrl }),
   steamgriddbGames: (apiKey: string, query: string) => invoke<SteamGridGame[]>("steamgriddb_games", { apiKey, query }),
   steamgriddbArtworks: (apiKey: string, gameId: number, format: SteamGridFormat, page: number) =>
     invoke<SteamGridArtworkPage>("steamgriddb_artworks", { apiKey, gameId, format, page }),
@@ -127,7 +197,7 @@ export interface SteamGridArtwork { id: number; url: string; thumb: string; styl
 export interface SteamGridArtworkPage { images: SteamGridArtwork[]; page: number; total: number; }
 
 /** Métadonnées GitHub Releases contrôlées par le backend Rust. */
-export interface GithubReleaseAsset { name: string; size: number; }
+export interface GithubReleaseAsset { name: string; size: number; digest?: string | null; }
 export interface GithubRelease {
   version: string;
   tag: string;

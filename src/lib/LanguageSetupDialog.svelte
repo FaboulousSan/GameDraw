@@ -53,6 +53,7 @@
         type="button"
         class="language-choice"
         class:active={currentLang === "fr"}
+        aria-pressed={currentLang === "fr"}
         onclick={() => void onChoose("fr")}
       >
         <span class="flag" aria-hidden="true">🇫🇷</span>
@@ -63,6 +64,7 @@
         type="button"
         class="language-choice"
         class:active={currentLang === "en"}
+        aria-pressed={currentLang === "en"}
         onclick={() => void onChoose("en")}
       >
         <span class="flag" aria-hidden="true">🇬🇧</span>
@@ -95,8 +97,7 @@
 
   .language-dialog::backdrop {
     background: color-mix(in srgb, var(--darkbg) 82%, transparent);
-    backdrop-filter: blur(14px);
-    -webkit-backdrop-filter: blur(14px);
+
   }
 
   .language-icon {
@@ -183,7 +184,6 @@
   }
 
   .language-choice:hover {
-    transform: translateY(-2px);
     border-color: color-mix(in srgb, var(--accent) 70%, var(--border));
   }
 
@@ -219,4 +219,22 @@
   @media (max-width: 560px) {
     .language-choices { grid-template-columns: 1fr; }
   }
+
+  /* T8L — opaque satin and faceted choice controls */
+  .language-dialog { position:fixed; inset:0; max-height:calc(100dvh - 28px); overflow:auto; overscroll-behavior:contain; padding:clamp(16px,4vw,32px); background:linear-gradient(145deg,var(--studio-top,var(--card)),var(--studio-bottom,var(--card))); color:var(--studio-text,var(--text)); box-shadow:0 12px 28px var(--studio-shadow,#0002),0 28px 64px #0005,inset 0 1px color-mix(in srgb,var(--text) 16%,transparent); }
+  .language-dialog::backdrop { background:#0009; }
+  .language-icon,.language-detected,.language-choice { background:var(--input); color:var(--studio-text,var(--text)); box-shadow:inset 0 1px color-mix(in srgb,var(--text) 12%,transparent),0 3px 8px var(--studio-shadow,#0002); }
+  .language-icon { color:var(--studio-ink,var(--accent)); border-color:var(--studio-outline,var(--accent)); }
+  .language-kicker,.choice-check { color:var(--studio-ink,var(--accent)); }
+  h2,.language-detected strong { color:var(--studio-text,var(--text)); overflow-wrap:anywhere; }
+  h2 span,.language-description,.choice-text small,.language-note,.language-detected { color:var(--studio-muted,var(--muted)); }
+  .language-choice { min-width:0; padding:14px 38px 14px 14px; cursor:pointer; transition:border-color 150ms ease,box-shadow 150ms ease; }
+  .language-choice.active { background:var(--input); border-color:var(--studio-outline,var(--accent)); box-shadow:inset 3px 0 var(--studio-outline,var(--accent)),inset 0 1px color-mix(in srgb,var(--text) 14%,transparent),0 4px 12px var(--studio-shadow,#0002); }
+  .choice-text { min-width:0; overflow-wrap:anywhere; }
+  .choice-check { top:50%; right:12px; transform:translateY(-50%); display:grid; place-items:center; width:24px; height:24px; border:1px solid var(--studio-outline,var(--accent)); border-radius:8px; }
+  .language-choice:focus-visible { outline:2px solid var(--studio-outline,var(--accent)); outline-offset:3px; }
+  .language-error { color:var(--studio-danger-ink,var(--danger)); background:var(--input); overflow-wrap:anywhere; }
+  @media (prefers-reduced-motion: reduce), (forced-colors: active) { .language-choice { transition:none; } }
+  @media (forced-colors: active) { .language-dialog,.language-icon,.language-detected,.language-choice,.choice-check,.language-error { border:1px solid ButtonText; box-shadow:none; } .language-choice.active { border:2px solid Highlight; box-shadow:none; } .language-choice:focus-visible { outline:2px dashed Highlight; } }
+
 </style>

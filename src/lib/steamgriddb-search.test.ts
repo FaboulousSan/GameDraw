@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { evaluateSteamGridSearch, steamGridWebSearchUrl, hasNextSteamGridPage, isDirectImageUrl } from "./steamgriddb-search";
+import { evaluateSteamGridSearch, steamGridWebSearchUrl, hasNextSteamGridPage, isDirectImageUrl, isPublicSteamGridPage } from "./steamgriddb-search";
 
 describe("SteamGridDB HF4 — recherche dans la fiche", () => {
   it("n'ouvre pas de fenêtre pour une recherche autorisée", () => {
@@ -40,9 +40,20 @@ describe("SteamGridDB HF5 — galerie et import manuel", () => {
     expect(isDirectImageUrl("pas une url")).toBe(false);
   });
   it("ne confond pas vérification HTTPS et validation du contenu image", () => {
-    expect(isDirectImageUrl("https://www.steamgriddb.com/search/grids?term=Zelda")).toBe(true);
+    expect(isDirectImageUrl("https://www.steamgriddb.com/search/grids?term=Zelda")).toBe(false);
     // Validation HTTPS syntaxique uniquement : le backend doit encore vérifier le contenu image.
     expect(isDirectImageUrl("ftp://cdn.example.org/a.png")).toBe(false);
     expect(isDirectImageUrl("https://evil.example@cdn.example.org/a.png")).toBe(false);
+  });
+});
+
+
+describe("SteamGridDB C8 — pages publiques", () => {
+  it("reconnaît strictement une page de jaquette publique", () => {
+    expect(isPublicSteamGridPage("https://www.steamgriddb.com/grid/336984")).toBe(true);
+    expect(isPublicSteamGridPage("https://www.steamgriddb.com/search/grids?term=x")).toBe(false);
+    expect(isPublicSteamGridPage("https://www.steamgriddb.com.evil.org/grid/5")).toBe(false);
+    expect(isPublicSteamGridPage("http://www.steamgriddb.com/grid/123")).toBe(false);
+    expect(isDirectImageUrl("https://www.steamgriddb.com/grid/336984")).toBe(false);
   });
 });

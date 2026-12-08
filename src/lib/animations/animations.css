@@ -234,3 +234,76 @@
   text-align: center; padding: 0 10px;
 }
 .coffre-nom.visible { opacity: 1; transform: scale(1); }
+
+/* T3B — Casino Satin: finite highlights, same game result, no cover motion. */
+.wheel { position: relative; border: 1px solid color-mix(in srgb,var(--text) 20%,var(--border)); box-sizing:border-box; }
+.wheel::after { content:""; position:absolute; inset:6px; border-radius:50%; pointer-events:none; border:1px solid color-mix(in srgb,var(--text) 24%,transparent); background:linear-gradient(145deg,color-mix(in srgb,var(--text) 12%,transparent),transparent 50%,#0002); }
+.wheel-hub { border:1px solid color-mix(in srgb,var(--text) 22%,var(--border)); box-shadow:inset 0 1px #fff3,0 3px 9px #0003; }
+.de,.carte { box-sizing:border-box; background:linear-gradient(150deg,color-mix(in srgb,var(--accent) 10%,var(--input)),var(--input)); box-shadow:inset 0 1px #fff2,0 3px 8px #0002; overflow:hidden; overflow-wrap:anywhere; }
+.de { color:var(--text); }
+.de.de-stop { border-color:var(--accent); animation:casino-stop 240ms cubic-bezier(.2,.8,.2,1) both; }
+.carte.gagnante { background:linear-gradient(150deg,color-mix(in srgb,var(--accent) 24%,var(--input)),var(--input)); border-color:var(--accent); animation:casino-stop 240ms cubic-bezier(.2,.8,.2,1) both; }
+@keyframes casino-stop { from { transform:translateY(-3px); } to { transform:translateY(0); } }
+.bandeau-item { box-sizing:border-box; flex:0 0 44px; min-height:44px; overflow:hidden; overflow-wrap:anywhere; }
+.ascenseur-item { box-sizing:border-box; flex:0 0 34px; min-height:34px; }
+.barre-vague { height:64px; transform-origin:bottom; transition:transform 55ms ease-out; }
+.motion-settled .typewriter-curseur { animation:none; }
+@media (prefers-reduced-motion: reduce) { .de.de-stop,.carte.gagnante { animation:none; } .barre-vague { transition:none; } }
+
+.neon-lettre { white-space:pre-wrap; overflow-wrap:anywhere; }
+
+/* T3C — Cinematic satin. Finite, transform/opacity, no cover zoom. */
+.flip-scene { perspective:650px; width:180px; max-width:100%; }
+.flip-carte { position:relative; width:100%; height:86px; background:none; border:0; transform-style:preserve-3d; }
+.flip-texte { position:absolute; inset:0; display:grid; place-items:center; box-sizing:border-box; border-radius:12px; border:1px solid var(--border); background:linear-gradient(145deg,color-mix(in srgb,var(--accent) 18%,var(--input)),var(--input)); box-shadow:inset 0 1px color-mix(in srgb,var(--text) 20%,transparent),0 4px 12px #0002; backface-visibility:hidden; overflow-wrap:anywhere; overflow:hidden; padding:8px; }
+.flip-back { transform:rotateY(180deg); }
+.flip-scene.cinematic-settled .flip-texte { border-color:var(--accent); }
+.rideau-scene { width:220px; max-width:100%; border:1px solid var(--border); box-sizing:border-box; background:radial-gradient(ellipse at 50% 30%,color-mix(in srgb,var(--accent) 14%,var(--input)),var(--input)); }
+.rideau-scene::before { content:""; position:absolute; inset:0 0 auto; height:3px; z-index:3; background:linear-gradient(90deg,transparent,var(--accent),transparent); pointer-events:none; }
+.rideau-nom { padding:8px; text-align:center; overflow-wrap:anywhere; }
+.rideau-panneau { background:repeating-linear-gradient(90deg,#0002 0 5px,transparent 5px 13px),linear-gradient(135deg,var(--danger),color-mix(in srgb,var(--danger) 55%,black)); }
+.neon-scene { position:relative; box-sizing:border-box; max-width:100%; border:1px solid var(--border); border-radius:12px; padding:12px; background:color-mix(in srgb,var(--accent) 5%,var(--input)); }
+.neon-lettre { transition:color 100ms ease; text-shadow:none; max-width:100%; }
+.neon-lettre.allumee { color:var(--text); text-shadow:0 0 7px color-mix(in srgb,var(--accent) 75%,transparent); }
+.neon-scene.cinematic-settled { border-color:var(--accent); }
+.coffre-scene { position:relative; max-width:100%; min-width:0; }
+.coffre-objet { position:relative; width:106px; height:76px; }
+.coffre-couvercle { position:absolute; inset:15px 0 auto; height:27px; border-radius:20px 20px 3px 3px; border:2px solid #b88e48; background:linear-gradient(145deg,#b08456,#62432c 60%,#9a7046); transform-origin:50% 100%; z-index:2; box-shadow:inset 0 2px #f6d69d55; }
+.coffre-base { position:absolute; inset:39px 0 3px; border:2px solid #b88e48; border-radius:4px 4px 9px 9px; background:repeating-linear-gradient(90deg,transparent 0 30px,#b88e48 30px 34px),linear-gradient(#89603e,#4d3123); box-shadow:0 4px 8px #0003; }
+.coffre-base i { position:absolute; left:45%; top:-4px; width:10%; height:15px; border-radius:3px; background:#e9c47d; box-shadow:inset 0 -3px #a27536; }
+.coffre-suspense .coffre-objet { animation:coffre-tremble 420ms ease-in-out 2; }
+.coffre-couvercle.ouvert { transform:translateY(-13px) rotateX(-42deg) rotate(-8deg); opacity:1; }
+.coffre-lueur { position:absolute; inset:0; opacity:0; pointer-events:none; background:radial-gradient(ellipse,#eac47f88,transparent 70%); }
+.cinematic-settled .coffre-lueur { animation:cinematic-flash 420ms ease-out both; }
+.rideau-scene.cinematic-settled .rideau-nom,.flip-scene.cinematic-settled,.neon-scene.cinematic-settled { animation:cinematic-settle 240ms ease-out both; }
+@keyframes cinematic-flash { 0%,100% {opacity:0} 35% {opacity:1} }
+@keyframes cinematic-settle { from {opacity:.78} to {opacity:1} }
+.coffre-nom { max-width:100%; box-sizing:border-box; overflow-wrap:anywhere; }
+@media (prefers-reduced-motion:reduce) { .cinematic-settled,.cinematic-settled .rideau-nom,.cinematic-settled .coffre-lueur,.coffre-suspense .coffre-objet { animation:none!important; } .flip-carte,.rideau-panneau,.coffre-couvercle,.coffre-nom,.neon-lettre {transition:none!important;} }
+
+/* T3D — Precision Satin: fixed geometry, finite feedback, adaptive theme. */
+.radar-scene { flex:0 0 auto; box-sizing:border-box; background:radial-gradient(circle,transparent 24%,color-mix(in srgb,var(--accent) 23%,transparent) 25%,transparent 26%,transparent 48%,color-mix(in srgb,var(--accent) 18%,transparent) 49%,transparent 50%), radial-gradient(circle,color-mix(in srgb,var(--accent) 12%,var(--input)),var(--input)); box-shadow:inset 0 1px color-mix(in srgb,var(--text) 20%,transparent); }
+.radar-reticle { position:absolute; inset:0; pointer-events:none; background:linear-gradient(90deg,transparent 49.5%,color-mix(in srgb,var(--accent) 17%,transparent) 50%,transparent 50.5%),linear-gradient(0deg,transparent 49.5%,color-mix(in srgb,var(--accent) 17%,transparent) 50%,transparent 50.5%); }
+.radar-sweep { width:48%; left:50%; transform-origin:0 100%; background:conic-gradient(from 270deg at 0 100%,transparent 0deg,color-mix(in srgb,var(--accent) 38%,transparent) 85deg,transparent 90deg); }
+.radar-nom { max-width:110px; box-sizing:border-box; overflow-wrap:anywhere; max-height:72px; overflow:hidden; background:var(--input); border-radius:6px; padding:4px 7px; }
+.pendule-scene { box-sizing:border-box; width:160px; max-width:100%; padding:8px; border:1px solid var(--border); border-radius:12px; background:radial-gradient(ellipse at 50% 20%,color-mix(in srgb,var(--accent) 12%,var(--input)),var(--input)); }
+.pendule-tige { position:relative; height:76px; margin-bottom:12px; background:linear-gradient(var(--muted),var(--accent)); }
+.pendule-tige::after { top:auto; bottom:-9px; left:50%; margin:0; transform:translateX(-50%); width:20px; height:20px; background:radial-gradient(circle at 30% 25%,color-mix(in srgb,var(--text) 45%,var(--accent)),var(--accent)); border:1px solid var(--border); }
+.pendule-nom,.machine-nom { max-width:100%; overflow-wrap:anywhere; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; }
+.cascade-row { width:190px; max-width:100%; }
+.tuile-cascade { box-sizing:border-box; width:100%; max-height:48px; overflow:hidden; overflow-wrap:anywhere; background:linear-gradient(145deg,color-mix(in srgb,var(--accent) 10%,var(--input)),var(--input)); box-shadow:inset 0 1px color-mix(in srgb,var(--text) 14%,transparent); }
+.domino-row { width:min(220px,100%); justify-content:center; gap:5px; }
+.domino-tuile { flex:1 1 0; min-width:0; box-sizing:border-box; height:72px; overflow:hidden; overflow-wrap:anywhere; background:linear-gradient(155deg,color-mix(in srgb,var(--accent) 12%,var(--input)),var(--input)); }
+.domino-tuile.gagnante { flex:1.55 1 0; }
+.domino-tuile.tombe:not(.gagnante) { opacity:.55; }
+.machine-scene { position:relative; flex-direction:column; gap:8px; box-sizing:border-box; width:210px; max-width:100%; border:1px solid var(--border); border-radius:12px; padding:12px; background:linear-gradient(155deg,color-mix(in srgb,var(--accent) 12%,var(--input)),var(--input)); }
+.machine-slot { width:45%; height:5px; border-radius:5px; background:var(--darkbg); border:1px solid var(--border); }
+.machine-fente { min-width:0; box-sizing:border-box; width:100%; box-shadow:inset 0 1px color-mix(in srgb,var(--text) 18%,transparent); }
+.precision-settled .machine-fente,.precision-settled.pendule-scene,.precision-settled.radar-scene { border-color:var(--accent); }
+.precision-settled .radar-nom,.precision-settled .pendule-nom,.precision-settled .machine-nom { font-weight:800; }
+@media (prefers-reduced-motion:reduce) { .radar-sweep,.pendule-tige,.tuile-cascade,.domino-tuile,.machine-fente { transition:none!important; } }
+
+/* Finalisation: bornage des libellés décoratifs ; résultat complet hors animation. */
+.bandeau-viewport { max-width: 100%; }
+.carte { min-width: 0; overflow: hidden; overflow-wrap: anywhere; }
+.cartes-row { max-width: 100%; }

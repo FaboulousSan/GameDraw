@@ -1,11 +1,17 @@
 <script lang="ts">
+  import LibraryPager from "./LibraryPager.svelte";
+  import { libraryPage, indexGameHistory } from "./library-page.mjs";
   import CoverImage from "./CoverImage.svelte";
+  import { motionEntrance } from "./ui-motion";
+  import { visiblePulse } from "./visible-pulse";
+  import { formatStatsDate } from "./stats-presentation";
+  import { gameCardMotion } from "./theme-motion.mjs";
   import { Heart, ListChecks, Clock, CalendarDays, Eye, EyeOff, Award } from "@lucide/svelte";
   import type { AppConfig, Game, GameLibrary, Historique, Platform } from "./types";
-  import { tempsCumuleJeu, dernierTirageJeu, formaterMinutes } from "./stats";
+  import { formaterMinutes } from "./stats";
   import { trouverStatut } from "./statuts";
   import { ICONE_NOTATION_COMPOSANTS } from "./icones-notation";
-  import { tr } from "./i18n";
+  import { tr, labelStatut } from "./i18n";
 
   let {
     platformId,
@@ -42,6 +48,20 @@
       : []
   );
 
+  let requestedPage = $state(0);
+  let pageAnchor = $state<HTMLDivElement>();
+  const pageInfo = $derived(libraryPage(jeuxFiltres, requestedPage));
+  const historyIndex = $derived(indexGameHistory(historique.entrees));
+  $effect(() => { void platformId; void voirTout; void noteMin; requestedPage = 0; });
+  $effect(() => { if (requestedPage !== pageInfo.page) requestedPage = pageInfo.page; });
+  function goPage(index: number, fromBottom = false) {
+    requestedPage = libraryPage(jeuxFiltres, index).page;
+    if (fromBottom) {
+      pageAnchor?.querySelector("select")?.focus({ preventScroll: true });
+      pageAnchor?.scrollIntoView({ block: "start", behavior: "auto" });
+    }
+  }
+
   function tags(jeu: Game): string[] {
     return jeu.tags
       .split(",")
@@ -50,28 +70,29 @@
   }
 
   function formaterDate(iso: string): string {
-    return new Intl.DateTimeFormat(config.langue === "en" ? "en-US" : "fr-FR", { day: "numeric", month: "short" }).format(new Date(iso));
+    return formatStatsDate(iso, config.langue);
   }
 </script>
 
 <section class="backlog">
   <div class="chips-plateforme">
     {#each platforms as p}
-      <button class="chip-plateforme" class:active={p.id === platformId} onclick={() => onPlatformChange(p.id)}>
+      <button class="chip-plateforme" class:active={p.id === platformId} aria-pressed={p.id === platformId} onclick={() => onPlatformChange(p.id)}>
         {p.nom}
       </button>
     {/each}
   </div>
 
   <div class="filtres glass">
-    <button class="btn-voir-tout" onclick={() => (voirTout = !voirTout)}>
+    <div class="backlog-filter-heading"><span class="backlog-filter-icon" aria-hidden="true"><ListChecks size={19} strokeWidth={1.8} /></span><div><strong>{tr(config.langue, "Backlog", "Backlog")}</strong><span>{tr(config.langue, "Jeux correspondant aux filtres", "Games matching filters")}</span></div><span class="backlog-count">{jeuxFiltres.length}</span></div>
+    <button class="btn-voir-tout" aria-pressed={voirTout} onclick={() => (voirTout = !voirTout)}>
       {#if voirTout}<Eye size={15} strokeWidth={2.2} />{:else}<EyeOff size={15} strokeWidth={2.2} />{/if}
       {voirTout ? tr(config.langue, "Tout affiché", "Showing all") : tr(config.langue, "Terminé/Abandonné masqués", "Completed/Abandoned hidden")}
     </button>
-    <div class="filtre-note">
+    <div class="filtre-note" role="group" aria-label={tr(config.langue, "Note minimale", "Minimum rating")}>
       <span class="eyebrow">{tr(config.langue, "Note min.", "Min. rating")}</span>
       {#each [0, 1, 2, 3, 4, 5] as n}
-        <button class="etoile-filtre" onclick={() => (noteMin = n)} aria-label="Note minimale {n}">
+        <button class="etoile-filtre" onclick={() => (noteMin = n)} aria-label={tr(config.langue, `Note minimale ${n}`, `Minimum rating ${n}`)} aria-pressed={noteMin === n}>
           <IconeNote size={15} strokeWidth={2} fill={n <= noteMin && n > 0 ? "var(--accent)" : "none"} color={n === 0 ? "var(--muted)" : "var(--accent)"} />
         </button>
       {/each}
@@ -87,13 +108,19 @@
       {/if}
     </p>
   {:else}
-    <div class="grille-backlog">
-      {#each jeuxFiltres as jeu (jeu.id)}
-        {@const tempsCumule = tempsCumuleJeu(historique, jeu.id)}
-        {@const dernierTirage = dernierTirageJeu(historique, jeu.id)}
+    {#if pageInfo.pages > 1}
+      <div bind:this={pageAnchor}><LibraryPager info={pageInfo} langue={config.langue} onPage={goPage} /></div>
+    {/if}
+    <div class="grille-backlog" use:motionEntrance use:gameCardMotion use:visiblePulse>
+      {#each pageInfo.items as jeu (jeu.id)}
+        {@const history = historyIndex.get(jeu.id)}
+        {@const tempsCumule = history?.minutes ?? 0}
+        {@const dernierTirage = history?.latest ?? null}
+        {@const jeuTags = tags(jeu)}
         {@const defisComplets = jeu.defis.filter((d) => d.complete).length}
         {@const statutJeu = trouverStatut(config.statuts, jeu.statut)}
-        <button class="carte-backlog" onclick={() => onOuvrirJeu(jeu.id)}>
+        <button class="carte-backlog gd-game-card" onclick={() => onOuvrirJeu(jeu.id)}>
+          <span class="gd-card-edge" aria-hidden="true"><span data-card-sheen></span></span>
           <div class="cover-backlog">
             <CoverImage path={jeu.cover} alt={jeu.nom} />
             <span
@@ -109,16 +136,17 @@
               </div>
             {/if}
           </div>
-          <p class="nom-backlog">{jeu.nom}</p>
+          <p class="nom-backlog" title={jeu.nom}>{jeu.nom}</p>
+          <p class="statut-backlog"><span style="background: {statutJeu.couleur}"></span>{labelStatut(config.langue, statutJeu.id, statutJeu.label, statutJeu.integre)}</p>
           {#if jeu.note > 0}
             <p class="note-backlog">
               <IconeNote size={12} strokeWidth={2} fill="var(--accent)" color="var(--accent)" />
               {jeu.note}
             </p>
           {/if}
-          {#if tags(jeu).length > 0}
+          {#if jeuTags.length > 0}
             <div class="puces-tags">
-              {#each tags(jeu).slice(0, 3) as tag}
+              {#each jeuTags.slice(0, 3) as tag}
                 <span class="puce-tag">{tag}</span>
               {/each}
             </div>
@@ -144,6 +172,7 @@
         </button>
       {/each}
     </div>
+    {#if pageInfo.pages > 1}<LibraryPager info={pageInfo} langue={config.langue} onPage={(i) => goPage(i, true)} />{/if}
   {/if}
 </section>
 
@@ -176,12 +205,15 @@
   }
   .chip-plateforme.active {
     background: var(--accent);
-    color: var(--darkbg);
+    color: var(--on-accent);
     border-color: var(--accent);
     box-shadow: 0 4px 18px color-mix(in srgb, var(--accent) 45%, transparent);
   }
 
   .filtres {
+    background: linear-gradient(155deg,var(--studio-top,var(--card)),var(--studio-bottom,var(--card)));
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
     padding: var(--space-3);
     display: flex;
     flex-wrap: wrap;
@@ -190,6 +222,12 @@
     justify-content: space-between;
   }
 
+  .backlog-filter-heading { flex: 1 1 100%; display:flex; align-items:center; gap:9px; min-width:0; border-bottom:1px solid var(--border); padding-bottom:10px; }
+  .backlog-filter-icon { display:grid; place-items:center; width:36px; height:36px; flex:none; border:1px solid var(--studio-outline,var(--accent)); border-radius:11px; color:var(--studio-ink,var(--accent)); background:linear-gradient(145deg,var(--studio-top,var(--card)),var(--input)); }
+  .backlog-filter-heading > div { flex:1; min-width:0; display:grid; gap:2px; overflow-wrap:anywhere; }
+  .backlog-filter-heading strong { color:var(--studio-text,var(--text)); font-size:1rem; }
+  .backlog-filter-heading > div > span { color:var(--studio-muted,var(--muted)); font-size:.75rem; }
+  .backlog-count { color:var(--studio-ink,var(--accent)); font-size:1rem; font-weight:700; font-variant-numeric:tabular-nums; background:var(--input); border:1px solid var(--border); border-radius:10px; padding:5px 10px; }
   .btn-voir-tout {
     display: flex;
     align-items: center;
@@ -199,7 +237,9 @@
     border: 1px solid var(--border);
     font-family: var(--font-body);
     font-size: 0.8rem;
-    padding: 6px 12px;
+    padding: 7px 12px;
+    min-height:34px;
+    max-width:100%;
     border-radius: var(--radius-sm);
     cursor: pointer;
     transition: color 0.15s ease, border-color 0.15s ease;
@@ -209,19 +249,26 @@
     border-color: color-mix(in srgb, var(--accent) 50%, var(--border));
   }
 
+  .btn-voir-tout[aria-pressed="true"] { color:var(--studio-ink,var(--accent)); border-color:var(--studio-outline,var(--accent)); }
   .filtre-note {
     display: flex;
+    flex-wrap:wrap;
     align-items: center;
     gap: 4px;
   }
   .etoile-filtre {
     background: transparent;
-    border: none;
+    border: 1px solid transparent;
+    border-radius:7px;
     cursor: pointer;
-    padding: 2px;
+    padding: 5px;
     display: flex;
+    transition:background-color 160ms ease,border-color 160ms ease;
   }
 
+  .etoile-filtre:hover,.etoile-filtre[aria-pressed="true"] { background:var(--input); border-color:var(--studio-outline,var(--accent)); }
+  @media (prefers-reduced-motion:reduce) { .chip-plateforme,.chip-plateforme:hover,.etoile-filtre { transform:none; transition:none; } }
+  @media (forced-colors:active) { .badge-statut.pulse::after { display:none; } .chip-plateforme.active,.btn-voir-tout[aria-pressed="true"],.etoile-filtre[aria-pressed="true"] { outline:2px solid Highlight; } }
   .aucun-resultat {
     color: var(--muted);
     text-align: center;
@@ -230,22 +277,36 @@
 
   .grille-backlog {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 160px), 1fr));
     gap: var(--space-3);
   }
 
   .carte-backlog {
+    min-width: 0;
+    position: relative;
     display: flex;
     flex-direction: column;
-    padding: 0;
+    padding: 8px;
     text-align: left;
     cursor: pointer;
-    background: transparent;
-    border: none;
-    transition: transform 0.2s var(--spring);
+    border-radius: 12px;
+    border: 1px solid var(--border);
+    background: linear-gradient(155deg, var(--studio-top, var(--card)), var(--studio-bottom, var(--card)));
+    box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 14%, transparent), inset 0 -2px 0 color-mix(in srgb, var(--border) 28%, transparent), 0 2px 4px var(--studio-shadow, transparent), 0 5px 12px var(--studio-shadow, transparent);
+    transition: transform 160ms var(--ui-ease), border-color 160ms ease;
   }
-  .carte-backlog:hover {
-    transform: translateY(-4px);
+  @media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+    .carte-backlog:hover { transform: translateY(-2px); }
+    .carte-backlog:active { transform: translateY(0); }
+  }
+  .carte-backlog:focus-visible {
+    border-color: var(--studio-outline, var(--accent));
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .carte-backlog:hover { border-color: var(--studio-outline, var(--accent)); }
+  }
+  @media (prefers-reduced-motion: reduce), (forced-colors: active) {
+    .carte-backlog, .carte-backlog:hover, .carte-backlog:active { transform: none; transition: none; }
   }
 
   .cover-backlog {
@@ -255,7 +316,7 @@
     border-radius: var(--radius-sm);
     overflow: hidden;
     background: var(--input);
-    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.3);
+    box-shadow: 0 2px 5px var(--studio-shadow, transparent);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -266,12 +327,12 @@
     height: 100%;
     object-fit: contain;
     object-position: center center;
-    transition: transform 0.35s ease;
   }
 
 
   .badge-statut {
     position: absolute;
+    z-index: 2;
     top: 8px;
     right: 8px;
     width: 5px;
@@ -282,34 +343,59 @@
 
   .badges-coeur {
     position: absolute;
+    z-index: 2;
+    padding: 3px;
+    border-radius: 6px;
+    background: rgba(15, 17, 24, .82);
     top: 8px;
     left: 8px;
     display: flex;
     gap: 3px;
   }
-  .badge-statut.pulse {
-    animation: pulse-statut 1.4s ease-in-out infinite;
+  .badge-statut.pulse::after {
+    content: "";
+    position: absolute;
+    inset: -1px;
+    border: 1px solid var(--couleur-halo, var(--accent));
+    border-radius: inherit;
+    pointer-events: none;
+    animation: pulse-statut 1.4s ease-out infinite;
+    animation-play-state: paused;
+    visibility: hidden;
   }
+  .badge-statut.pulse[data-pulse-visible]::after { animation-play-state: running; visibility: visible; }
   @keyframes pulse-statut {
-    0%, 100% { box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35), 0 0 0 0 color-mix(in srgb, var(--couleur-halo, var(--accent)) 60%, transparent); }
-    50% { box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35), 0 0 0 3px transparent; }
+    0% { opacity: .8; transform: scale(1); }
+    75%, 100% { opacity: 0; transform: scale(1.9); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .badge-statut.pulse::after { animation: none; opacity: 0; }
   }
 
   .nom-backlog {
+    width: 100%;
+    min-width: 0;
     font-family: var(--font-display);
     font-weight: 600;
     font-size: 0.88rem;
-    color: var(--text);
+    color: var(--studio-text, var(--text));
     margin: 0;
     overflow: hidden;
     text-overflow: ellipsis;
-    white-space: nowrap;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow-wrap: anywhere;
+    line-height: 1.3;
+    min-height: 2.6em;
   }
+  .statut-backlog { display:flex; align-items:center; gap:5px; margin:4px 0 0; min-width:0; max-width:100%; overflow-wrap:anywhere; font-size:.72rem; color:var(--studio-muted,var(--muted)); }
+  .statut-backlog span { flex:none; width:7px; height:7px; border-radius:50%; }
   .note-backlog {
     display: flex;
     align-items: center;
     gap: 3px;
-    color: var(--accent);
+    color: var(--studio-ink, var(--accent));
     font-size: 0.75rem;
     margin: 2px 0 0;
   }
@@ -321,8 +407,10 @@
     margin-top: 4px;
   }
   .puce-tag {
+    max-width: 100%;
+    overflow-wrap: anywhere;
     background: color-mix(in srgb, var(--input) 80%, transparent);
-    color: var(--muted);
+    color: var(--studio-muted, var(--muted));
     font-size: 0.68rem;
     padding: 1px 6px;
     border-radius: 999px;
@@ -335,13 +423,31 @@
     margin-top: 4px;
   }
   .meta-item {
+    min-width: 0;
+    overflow-wrap: anywhere;
     display: flex;
     align-items: center;
     gap: 2px;
-    color: var(--muted);
+    color: var(--studio-muted, var(--muted));
     font-size: 0.68rem;
   }
   .meta-item.complet {
     color: var(--success);
   }
+
+  /* T8K — inset crystal frame and satin metadata, independent of bitmap. */
+  .cover-backlog::after { content:""; position:absolute; inset:0; border-radius:inherit; pointer-events:none; box-shadow:inset 0 0 0 1px color-mix(in srgb, var(--studio-outline,var(--accent)) 40%,transparent), inset 0 1px 0 #ffffff26; }
+  .statut-backlog { width:fit-content; max-width:100%; min-width:0; padding:3px 6px; border:1px solid var(--border); border-radius:7px; background:var(--input); color:var(--studio-text,var(--text)); line-height:1.35; }
+  .note-backlog { width:fit-content; max-width:100%; padding:2px 6px; border:1px solid var(--border); border-radius:7px; background:var(--studio-top,var(--card)); color:var(--studio-ink,var(--accent)); font-variant-numeric:tabular-nums; }
+  .note-backlog :global(svg) { flex:none; color:currentColor; }
+  @media (forced-colors: active) {
+    .carte-backlog { border-color:ButtonText; box-shadow:none; }
+    .cover-backlog::after { box-shadow:none; border:1px solid ButtonText; }
+    .statut-backlog, .note-backlog { border-color:ButtonText; color:ButtonText; }
+  }
+  .puce-tag { border:1px solid var(--border); background:var(--input); }
+  .meta-backlog { width:100%; padding-top:5px; border-top:1px solid var(--border); }
+  .meta-item.complet { color:var(--studio-text,var(--text)); font-weight:700; }
+  .meta-item :global(svg) { flex:none; }
+  @media (forced-colors: active) { .puce-tag,.meta-backlog { border-color:ButtonText; } }
 </style>

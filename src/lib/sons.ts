@@ -23,7 +23,7 @@ function contexte(): AudioContext | null {
     if (!ctx) ctx = new AudioContext();
     // Les navigateurs suspendent l'AudioContext tant qu'aucune interaction
     // utilisateur n'a eu lieu — le relancer est sans effet s'il tourne déjà.
-    if (ctx.state === "suspended") void ctx.resume();
+    if (ctx.state === "suspended") void ctx.resume().catch(() => {});
     return ctx;
   } catch {
     return null; // Audio indisponible : on ne casse jamais le reste de l'app.

@@ -1,7 +1,180 @@
 <div align="center">
+
+**1.0.8 T8V :** Accessible header and caption controls refinements ; [Windows QA](docs/RECETTE-WINDOWS-T8V.md). Candidat source / source candidate.
+
+**1.0.8 T8U :** Windows runtime dossier bound to current sources and both builds ; [Windows QA](docs/RECETTE-WINDOWS-T8U.md). Candidat source / source candidate.
+
+**1.0.8 T8T :** Fix isolated qualification path and verify evidence against current sources ; [Windows QA](docs/RECETTE-WINDOWS-T8T.md). Candidat source / source candidate.
+
+**1.0.8 T8S :** Native tag dialog, focus restoration and platform guard; [Windows QA](docs/RECETTE-WINDOWS-T8S.md). Candidat source / source candidate.
+
+**1.0.8 T8R :** Opaque satin Crystal surfaces, adaptive library toolbar and tag panel; [Windows QA](docs/RECETTE-WINDOWS-T8R.md). Candidat source / source candidate.
+
+**1.0.8 T8Q :** Satin Theme Studio, touch focus corrected and historical Motion fixture rerun; [Windows qualification](docs/RECETTE-WINDOWS-T8Q.md). Source candidate.
+
+**1.0.8 T8P :** Crystal Harmony settings, SVG selection, Windows icons and satin status controls; [Windows qualification](docs/RECETTE-WINDOWS-T8P.md). Source candidate.
+
+**1.0.8 T8O :** Crystal motion studio, 11 satin families, refined selection and preview; [Windows qualification](docs/RECETTE-WINDOWS-T8O.md). Source candidate.
+
+**1.0.8 T8N :** Crystal draw and session, satin medallions and timers; [Windows qualification](docs/RECETTE-WINDOWS-T8N.md). Source candidate.
+
+**1.0.8 T8M :** Satin notifications and transfers, finite glow, SVG orbit and accessible controls; [Windows qualification](docs/RECETTE-WINDOWS-T8M.md). Source candidate.
+
+**1.0.8 T8L :** Satin dialogs and artwork studio, accessible choices and recessed inputs; [Windows qualification](docs/RECETTE-WINDOWS-T8L.md). Source candidate.
+
+**1.0.8 T8K :** Crystal game frames, selection and satin menus; [Windows qualification](docs/RECETTE-WINDOWS-T8K.md). Source candidate.
+
+**1.0.8 T8J:** Crystal metrics and medals, refined gauges and depth; [Windows qualification](docs/RECETTE-WINDOWS-T8J.md). Source candidate.
+
+**1.0.8 T8I:** Integrated regression gate, T8I build evidence, [Windows qualification](docs/RECETTE-WINDOWS-T8I.md). Source candidate; Windows pending.
+
+**1.0.8 T8H :** Crystal/Satin finishing, accessible switches, range and indicators ; [QA](docs/TRANSITION-1.0.8-T8H.md). Windows à qualifier / pending.
+
+**1.0.8 T8G :** Beveled Glossy controls and accessible Crystal filters ; [QA](docs/TRANSITION-1.0.8-T8G.md). Windows à qualifier / pending.
+
+**1.0.8 T8F:** Crystal Search, satin pagination and accessible transitions; [QA](docs/TRANSITION-1.0.8-T8F.md). Windows qualification pending.
+
+**1.0.8 T8E:** Satin Steam/RAWG search, durable game add and cover warning; [QA](docs/TRANSITION-1.0.8-T8E.md). Windows qualification pending.
+
+**1.0.8 T8D :** Session identity, refreshed Windows diagnostics and satin SVG feedback ; [QA](docs/TRANSITION-1.0.8-T8D.md). Windows à qualifier / pending.
+
+**1.0.8 T8C:** Premium backup and restore, native dialogs, operation feedback and update stages; [qualification](docs/TRANSITION-1.0.8-T8C.md). Windows runtime pending.
+
+**1.0.8 T8B:** Premium native import dialogs, guarded picker, pinned destination and confirmed results; [qualification](docs/TRANSITION-1.0.8-T8B.md). Windows runtime pending.
+
+**1.0.8 T8A:** Satin selectors, resize focus and forced colors; [test guide](docs/TRANSITION-1.0.8-T8A.md). Windows qualification pending.
+
+**1.0.8 T7Z:** Satin Backlog filters, visible-only status pulses and safe dates; [test guide](docs/TRANSITION-1.0.8-T7Z.md). Windows qualification pending.
+
+**1.0.8 T7Y:** Satin game details, SVG challenge progress, forms and save tracking; [test guide](docs/TRANSITION-1.0.8-T7Y.md). Windows qualification pending.
+
+**1.0.8 T7X :** Crystal header, SVG navigation, resize focus and FR/EN window controls; [qualification](docs/TRANSITION-1.0.8-T7X.md). Windows qualification pending.
+
+**1.0.8 T7W :** Premium statistics and achievements, SVG medals, native dialogs and visibility save feedback; [qualification](docs/TRANSITION-1.0.8-T7W.md). Windows qualification pending.
+
+**1.0.8 T7V:** premium draw screen, SVG and reliable selection; [qualification](docs/TRANSITION-1.0.8-T7V.md). Windows qualification pending.
+
+**1.0.8 T7U:** premium settings, SVG, motion and save feedback; [qualification](docs/TRANSITION-1.0.8-T7U.md). Windows qualification pending.
+
+**1.0.8 T7T:** satin dialogs, SVG, menus and Windows diagnostics refresh; [qualification](docs/TRANSITION-1.0.8-T7T.md). Windows qualification pending.
+
+**1.0.8 T7S:** SVG routing, finite motion and Windows permission diagnostics; [qualification](docs/TRANSITION-1.0.8-T7S.md). Windows qualification pending.
+
+**1.0.8 T7R:** satin game cards, full covers, finite edge sheen and readable status; [qualification](docs/TRANSITION-1.0.8-T7R.md). Windows qualification pending.
+
+**1.0.8 T7Q:** satin countdown and animation studio, precise segments and finite effects; [qualification](docs/TRANSITION-1.0.8-T7Q.md). Windows qualification pending.
+
+**1.0.8 T7P:** richer Theme Studio previews, palette swatches and finite sheen; [qualification](docs/TRANSITION-1.0.8-T7P.md). Windows qualification pending.
+
+**1.0.8 T7O:** interruptible view transitions, satin shared controls and coalesced window state; [QA](docs/TRANSITION-1.0.8-T7O.md). Windows qualification pending.
+
+**1.0.8 T7N:** Satin global search, safe asynchronous navigation and blur-free result rows; [QA](docs/TRANSITION-1.0.8-T7N.md). Windows qualification pending.
+
+**1.0.8 T7M:** warning priority, reading pause, channel counters and Windows status refresh; [QA](docs/TRANSITION-1.0.8-T7M.md). Windows qualification pending.
+
+**1.0.8 T7L:** independent in-app/Windows notification channels, four presets, custom controls and premium polish; [QA](docs/TRANSITION-1.0.8-T7L.md). Windows qualification pending.
+
+**1.0.8 T7K:** native Windows notifications, Options test, opt-in portable identity and visual polish; [QA](docs/TRANSITION-1.0.8-T7K.md). Windows qualification pending.
+
+**1.0.8 T7J hotfix:** separate Vitest and native Node tests, exit 41; [qualification notes](docs/TRANSITION-1.0.8-T7J.md). Retry tests, validation and build.
+
+**1.0.8 T7I hotfix:** Windows junctions and native path resolution; [qualification notes](docs/TRANSITION-1.0.8-T7I.md). Retry sync, validation, build.
+
+**1.0.8 T7H fix:** DEV-HUB sync exit 28, canonical temporary paths; [QA](docs/TRANSITION-1.0.8-T7H.md). Run sync, validation and build again.
+
+**1.0.8 T7G fix:** settings, data request lifecycle and visual finish; [qualification](docs/TRANSITION-1.0.8-T7G.md). Windows qualification pending.
+
+**1.0.8 T7F fix:** achievement persistence, statistics polish and QA bundle rejection in release staging; [QA](docs/TRANSITION-1.0.8-T7F.md). Windows qualification pending.
+
+**1.0.8 T7E fix:** verify all six local QA bundles and protect the old portable during restart; [QA](docs/TRANSITION-1.0.8-T7E.md). Windows qualification pending.
+
+**1.0.8 T7D fix:** retain all three local QA bundles with `--retain-local`; [QA](docs/TRANSITION-1.0.8-T7D.md). Never publish fixture bundles.
+
+**1.0.8 T7C fix:** signed versioned portable restart helper; [QA](docs/TRANSITION-1.0.8-T7C.md). Windows qualification required before release.
+
+**1.0.8 T7B fix:** consent and portable origin; [QA](docs/TRANSITION-1.0.8-T7B.md). Feature freeze; Windows qualification pending.
+
+**1.0.8 T7A fix:** signed cache consistency and long path layout; [QA](docs/TRANSITION-1.0.8-T7A.md). Feature freeze; Windows qualification pending.
+
+**1.0.8 T6Z fix:** draw persistence and result polish; [QA](docs/TRANSITION-1.0.8-T6Z.md). Feature freeze; Windows qualification pending.
+
+**1.0.8 T6V fix:** update notification and update view polish, lightweight backlog pulse, exact download consent; [QA](docs/TRANSITION-1.0.8-T6V.md). Feature freeze; Windows qualification remains open.
+
+**1.0.8 T6U fix:** existing download stabilisation, feature freeze; [qualification guide](docs/TRANSITION-1.0.8-T6U.md). Windows qualification pending.
+
+**Transition 1.0.8 T6T:** read-only cover recovery center in Options > Data; [qualification guide](docs/TRANSITION-1.0.8-T6T.md). Windows qualification pending.
+
+**Transition 1.0.8 T6S:** offline cover recovery report and no-replace individual cover publication; [QA and command](docs/TRANSITION-1.0.8-T6S.md). Windows qualification pending.
+
+**Transition 1.0.8 T6R:** exclusive native ZIP merge and commit, seal on uncertain result; [QA](docs/TRANSITION-1.0.8-T6R.md). Windows qualification pending.
+
+**Transition 1.0.8 T6Q:** guarded ZIP import, no-replace covers and save-before-UI confirmation; [QA](docs/TRANSITION-1.0.8-T6Q.md). Native qualification pending.
+
+**Transition 1.0.8 T6P:** staged, verified library export and strict migration comparison; [QA](docs/TRANSITION-1.0.8-T6P.md). No auto-install; native qualification pending.
+
+**Transition 1.0.8 T6N:** fail-closed portable exit and post-restart file observation; [QA](docs/TRANSITION-1.0.8-T6N.md). Manual launch only; Windows qualification pending.
+
+**Transition 1.0.8 T6M:** guarded full exit after reverifying prepared portable and recording request; [QA](docs/TRANSITION-1.0.8-T6M.md). Manual launch only; Windows qualification pending.
+
+**Transition 1.0.8 T6L:** manual signed side-by-side portable staging (qualification only), no overwrite or launch; [QA](docs/TRANSITION-1.0.8-T6L.md). Actual Windows qualification pending.
+
+**Transition 1.0.8 T6K:** fixed Windows qualification path, paired evidence and hardened recovery; [QA](docs/TRANSITION-1.0.8-T6K.md). Actual Windows builds remain required.
+
+**Transition 1.0.8 T6J:** guarded restore recovery and restart; [qualification](docs/TRANSITION-1.0.8-T6J.md). Windows qualification pending.
+
+**Transition 1.0.8 T6I:** exclusive, verified full backup without overwrites; [QA](docs/TRANSITION-1.0.8-T6I.md). Windows qualification pending.
+
+**Transition 1.0.8 T6H:** QA helper apply-error recovery and automated two-copy handoff qualification; [QA](docs/TRANSITION-1.0.8-T6H.md). No live replacement or automatic installation.
+
+**Transition 1.0.8 T6G:** signed portable staging for the disposable QA helper; [QA](docs/TRANSITION-1.0.8-T6G.md). No live replacement or automatic installation.
+
+**Transition 1.0.8 T6F:** signed portable verification in isolated candidate, no replacement or execution; [QA](docs/TRANSITION-1.0.8-T6F.md). Automatic installation disabled.
+
+**Transition 1.0.8 T6E:** signed release staging, exact MSI/NSIS selection; [QA](docs/TRANSITION-1.0.8-T6E.md). Automatic installation disabled.
+
+**Transition 1.0.8 T6D:** verified cached download reuse and strict stable channel; [QA](docs/TRANSITION-1.0.8-T6D.md). Automatic installation disabled.
+
+**Transition 1.0.8 T6C:** build evidence and extended data inventory; [QA](docs/TRANSITION-1.0.8-T6C.md). Automatic installation disabled.
+
+**Transition 1.0.8 T6B:** reproducible Windows build qualification, signed candidate fix and cover integrity evidence; [QA](docs/TRANSITION-1.0.8-T6B.md). Automatic installation disabled.
+
+
+**Transition 1.0.8 T6A:** guarded close, resilient startup, bounded cover fallback and satin context menus; Windows qualification pending. [QA](docs/TRANSITION-1.0.8-T6A.md).
+
+**Transition 1.0.8 T5C:** Cinematic Reveal Ultra, bounded particle engine and result card; Windows qualification pending. [QA](docs/TRANSITION-1.0.8-T5C.md).
+
+**Transition 1.0.8 T5A:** Motion Dropdown+, accessible satin controls and styled native selectors; Windows qualification pending. [QA](docs/TRANSITION-1.0.8-T5A.md).
+
+**Transition 1.0.8 T4C:** paginated library, history index and lighter search thumbnails; Windows qualification pending. [QA](docs/TRANSITION-1.0.8-T4C.md).
+
+**Transition 1.0.8 T4B:** draw transaction, redo journal, durable acknowledgement and manual Windows QA. Automatic installation disabled; native qualification pending. [QA](docs/TRANSITION-1.0.8-T4B.md).
+
+**Transition 1.0.8 T4A:** Core Stability+, deadline clock, stale search cancellation and durable import acknowledgement. Windows unqualified; automatic installation disabled. [QA](docs/TRANSITION-1.0.8-T4A.md).
+
+**Transition 1.0.8 T3D:** Precision Satin, isolated Windows PE qualification and manual workflow. Automatic installation disabled; Windows not qualified. [QA](docs/TRANSITION-1.0.8-T3D.md).
+
+**Transition 1.0.8 T3C:** isolated portable multiprocess qualification and Cinematic Satin; automatic installation disabled. [QA](docs/TRANSITION-1.0.8-T3C.md).
+
+
+
+**1.0.8 T3B transition:** isolated native portable qualification helper (not compiled), Casino Satin and cancellable timers. Automatic installation disabled. [QA](docs/TRANSITION-1.0.8-T3B.md).
+
+**1.0.8 T3A transition:** signed portable transaction on disposable copies, Motion Reveal+. Automatic installation disabled; Windows qualification required. [Recette / QA](docs/TRANSITION-1.0.8-T3A.md).
+
+**1.0.8 T2C7 transition:** shared transfer state, asset revalidation and Premium Loading. Automatic installation disabled; Windows qualification required. [Recette / QA](docs/TRANSITION-1.0.8-T2C7.md).
+
+**Transition 1.0.8 T2C6:** signed handoff receipt and Living Header; automatic install disabled, Windows qualification pending. [Audit](docs/TRANSITION-1.0.8-T2C6.md).
+
+**Transition 1.0.8 T2C4:** exclusive update handoff rehearsal, optional signed MSI/NSIS installation qualification and theme sweep. Automatic installation remains disabled. [Audit and qualification](docs/TRANSITION-1.0.8-T2C4.md).
+
+**Transition 1.0.8 T2C3:** cooperative AppData lease, exclusive restore, diagnostics and satin notifications. Close older instances before testing; automatic installation remains disabled. [Audit and qualification](docs/TRANSITION-1.0.8-T2C3.md).
+
+**Transition 1.0.8 T2C2:** ordered persistence, synced files, point-in-time diagnostics and satin dialogs; automatic installation remains disabled. [Audit and qualification](docs/TRANSITION-1.0.8-T2C2.md).
+
+**Transition 1.0.8 T2C1:** cryptographic release verification, isolated updater qualification and satin Motion Cards. Automatic installation remains unavailable. [Audit/QA (FR)](docs/TRANSITION-1.0.8-T2C1.md).
   <img src="assets/gamedraw-logo.svg" alt="GameDraw" width="150" />
 
-# 🎲 GameDraw 1.0.7
+# 🎲 GameDraw 1.0.8
 
 > **New in 1.0.7 — Library:** bundled lists now live under **Import games → Included game lists**, with preview and confirmation; no one-click catalog import. **SteamGridDB without a key:** open the public site from the studio, copy the image URL, preview the cover, and confirm importing it. With an API key, the native gallery remains available.
 
@@ -14,6 +187,12 @@ Created by **Faboulous San**.
 **Documentation languages:** 🇬🇧 English (this file) · 🇫🇷 [Français — README.md](README.md).
 </div>
 
+**1.0.8 T2B transition:** slower 1.4 s startup mirror, isolated Tauri migration preparation, current dependency profile unchanged. [T2B audit](docs/TRANSITION-1.0.8-T2B.md).
+
+**1.0.8 T2A transition:** native edition detection, cached-download validation, animated navigation rail and signed manifest preparation. Automatic installation remains disabled; see [T2A audit](docs/TRANSITION-1.0.8-T2A.md).
+
+**1.0.8 T1 transition:** Portable / NSIS / MSI choice, SHA-256 checked downloads and a one-shot startup mirror sweep. Local DEV-HUB candidate; do not publish the final tag before testing. See [T1 test plan](docs/TRANSITION-1.0.8-T1.md).
+
 ---
 
 > The familiar problem: “What should I play tonight?” Spend 40 minutes scrolling through your backlog, then launch the same game again. Or let GameDraw pick for you.
@@ -21,7 +200,7 @@ Created by **Faboulous San**.
 
 **Version 1.0.7 — [CHANGELOG](CHANGELOG.en.md):** new cover right-click menu, fixed SteamGridDB website access, better import confirmation and hidden publisher settings.
 
-## 🔄 GitHub updates — GameDraw 1.0.7
+## 🔄 GitHub updates — GameDraw 1.0.8
 
 **On first launch**, after selecting the application language, GameDraw asks whether it should **check GitHub for updates at startup**. Choose **Yes** or **No**: no checks happen before you make this decision, and downloads/installations always require confirmation. Your selection is saved and can be changed in **Settings → Updates**. Existing users retain their previously saved preference.
 
@@ -194,7 +373,7 @@ Open **Library → select a game → Edit (pencil icon) → SteamGridDB studio �
 |---|---|---|
 | NSIS installer | `GameDraw_1.0.4_x64-setup.exe` | Standard guided installation |
 | MSI installer | `GameDraw_1.0.4_x64_en-US.msi` | Windows Installer workflows |
-| Portable executable | `Portable\GameDraw.exe` | Run without an installer |
+| Portable executable | `Portable\GameDraw-PortableV1.0.8.exe` | Run without an installer |
 
 The exact filename may vary according to the packaging tools. To use portable mode, launch the executable from its supplied folder. User data still lives in the Windows user profile rather than beside the executable.
 
@@ -311,7 +490,7 @@ Under **Options → Data → Delete all data**, GameDraw shows a playful confirm
 The Updates screen now shares GameDraw's button, input, toggle and card design instead of using browser-default widgets. Animations respect the reduced-motion preference.
 
 
-## Bundled game lists — GameDraw 1.0.7 HF1
+## Bundled game lists — GameDraw 1.0.8 HF1
 
 The Windows app includes the game's starter CSV lists **inside the executable build**. Go to **Library → Import → Included game lists (full)**. Choose **PC (60)**, **Switch 1 (60)**, **Switch 2 (40)**, **Switch 1+2 (100)**, or **PC + Switch (160)** to import both platforms in one go. Review the preview and confirm. Duplicates are skipped, existing covers and game properties remain unchanged, and Switch 1/Switch 2 tags are preserved. The lists are starter selections, **not an exhaustive catalog of every published game**. You can still import your own TXT/CSV files.
 
@@ -328,3 +507,16 @@ Open a game's details → **SteamGridDB studio → Browse SteamGridDB in GameDra
 **Game details window:** a native responsive dialog now keeps its action bar and close button accessible even when scrolling or at Windows 125/150% DPI. Escape closes it.
 
 **Update permission:** on a fresh install, the Yes/No prompt appears after language selection. Existing configs with no recorded answer receive the prompt once on the first HF3 startup. The choice is persisted.
+
+
+### Héritage C7 — artefacts Windows (noms actualisés pour 1.0.8)
+
+La release DEV-HUB produit `Livrables/Portable/GameDraw-PortableV1.0.8.exe`, le NSIS et le MSI de la même version. Seuls les bundles à jour sont collectés ; le fichier Cargo `target/release/gamedraw.exe` reste interne.
+
+**Mises à jour :** détection GitHub par tag SemVer et canal Stable/Bêta, quel que soit le titre de release ou le nom sûr du fichier Windows. Téléchargement seulement sur confirmation, installation toujours manuelle. Un nouveau fichier sous le tag `v1.0.7` n'est pas une mise à jour pour une 1.0.7. Le portable utilise toujours AppData et nécessite WebView2 sur Windows.
+
+Détails : `docs/STAB-C7-LIVRABLES-MISES-A-JOUR.md`.
+
+
+### STAB-C9 — Motion & Polish
+Cumulative 1.0.7 fixes. See [C9 audit and test plan (French)](docs/STAB-C9-MOTION-POLISH.md). Windows build pending.

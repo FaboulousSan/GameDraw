@@ -1,6 +1,6 @@
 [package]
 name = "gamedraw"
-version = "1.0.7"
+version = "1.0.8"
 description = "GameDraw - tirage aleatoire de jeux video, local-first"
 authors = ["Faboulous San"]
 edition = "2021"
@@ -32,10 +32,17 @@ tauri-plugin-opener = "=2.5.4"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 base64 = "0.22"
+sha2 = "0.10"
 chrono = "0.4"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 zip = { version = "2", default-features = false, features = ["deflate", "aes-crypto"] }
 walkdir = "2"
+
+# Reuse the notification plugin's existing dependency family; Windows only.
+[target.'cfg(windows)'.dependencies]
+notify-rust = "4.11"
+# Same Windows bindings family as Tauri; read ToastNotifier.Setting.
+windows = { version = "0.61", features = ["UI_Notifications"] }
 
 [profile.release]
 panic = "abort"

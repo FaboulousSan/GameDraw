@@ -21,10 +21,21 @@ export function hasNextSteamGridPage({page, total, images}: {page: number; total
   return total > 0 ? (page + 1) * 24 < total : images.length === 24;
 }
 
+/** Une page publique de jaquette SteamGridDB n'est pas une image directe. */
+export function isPublicSteamGridPage(value: string): boolean {
+  try {
+    const url = new URL(value.trim());
+    return url.protocol === "https:" && ["www.steamgriddb.com", "steamgriddb.com"].includes(url.hostname)
+      && !url.username && !url.password && !url.port && !url.search && !url.hash
+      && /^\/grid\/\d{1,16}$/.test(url.pathname);
+  } catch { return false; }
+}
+
 /** N'autoriser que des URL absolues HTTPS pour l'import manuel web. */
 export function isDirectImageUrl(value: string): boolean {
   try {
     const url = new URL(value.trim());
-    return url.protocol === "https:" && !!url.hostname && !url.username && !url.password;
+    return url.protocol === "https:" && !!url.hostname && !url.username && !url.password &&
+      !(url.hostname === "www.steamgriddb.com" || url.hostname === "steamgriddb.com");
   } catch { return false; }
 }

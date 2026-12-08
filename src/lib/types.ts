@@ -188,10 +188,14 @@ export interface AppConfig {
   revealDurationMs: number;
   eviterRepetitions: boolean; // désactiver = tirage 100% aléatoire, sans pool anti-répétition
   avertirAvantNouveauTirage: boolean; // confirmation si une session chronométrée est active
-  notifierFinSession: boolean; // notification Windows + toast à la fin du compte à rebours
-  // Ajouté en v19 : même principe pour le déblocage d'un succès — notification
-  // Windows + toast dédiés, désactivables indépendamment de notifierFinSession.
+  notifierFinSession: boolean; // notification intégrée de fin de session
+  // Préférence intégrée de succès. Les anciens fichiers sans canal Windows
+  // explicite héritent de leur préférence historique.
   notifierSucces: boolean;
+  notifierFinSessionWindows?: boolean | null;
+  notifierSuccesWindows?: boolean | null;
+  notifierMiseAJourInterne?: boolean | null;
+  notifierMiseAJourWindows?: boolean | null;
   // v20 : objectifs de session avec unité (minutes/heures/jours), plus
   // seulement des minutes brutes.
   objectifParDefaut: ObjectifSession;
@@ -260,6 +264,15 @@ export interface AppConfig {
   badgesDesactives: string[];
   /** Recherche GitHub Releases ; activée pour les nouvelles installations, désactivable à tout moment. */
   updatesAutoCheck: boolean;
+  /** Téléchargement opt-in, séparé de toute installation; désactivé par défaut. */
+  updatesAutoDownload: boolean;
+  /** Évite un nouveau téléchargement à chaque démarrage pour le même tag. */
+  updatesLastDownloadedTag: string;
+  updatesLastDownloadedPath: string;
+  updatesEdition: "portable" | "nsis" | "msi" | "unknown";
+  updatesEditionExe: string;
+  updatesLastDownloadedAsset: string;
+  updatesLastDownloadedExe: string;
   /** L’utilisateur a répondu à la question initiale, même si config.json existe. */
   updatesConsentAnswered: boolean;
   updatesGithubRepo: string;
@@ -282,6 +295,10 @@ export const DEFAULT_CONFIG: AppConfig = {
   avertirAvantNouveauTirage: true,
   notifierFinSession: true,
   notifierSucces: true,
+  notifierFinSessionWindows: true,
+  notifierSuccesWindows: true,
+  notifierMiseAJourInterne: true,
+  notifierMiseAJourWindows: true,
   objectifParDefaut: { valeur: 30, unite: "minutes" },
   objectifsDisponibles: [
     { valeur: 15, unite: "minutes" },
@@ -315,6 +332,13 @@ export const DEFAULT_CONFIG: AppConfig = {
   iconeFenetre: "defaut",
   badgesDesactives: [],
   updatesAutoCheck: false,
+  updatesAutoDownload: false,
+  updatesLastDownloadedTag: "",
+  updatesLastDownloadedPath: "",
+  updatesEdition: "unknown",
+  updatesEditionExe: "",
+  updatesLastDownloadedAsset: "",
+  updatesLastDownloadedExe: "",
   updatesConsentAnswered: false,
   updatesGithubRepo: "FaboulousSan/GameDraw",
   updatesChannel: "stable",

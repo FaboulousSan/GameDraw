@@ -1,0 +1,18 @@
+# Windows command scripts must keep native CRLF line endings.
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Source/documentation use normal text normalization.
+*.md text eol=lf
+*.js text eol=lf
+*.mjs text eol=lf
+*.ts text eol=lf
+*.svelte text eol=lf
+*.json text eol=lf
+*.toml text eol=lf
+*.ini text eol=crlf
+
+# Signed overlay anchors must use LF on every Windows checkout.
+*.rs text eol=lf
+*.txt text eol=lf
+*.yml text eol=lf

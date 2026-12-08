@@ -18,7 +18,7 @@ struct EntryPlan { index: usize, rel: PathBuf, is_dir: bool, size: u64 }
 
 /// Nettoie un chemin d'archive portable y compris sur Windows. Rejette aussi
 /// les collisions de casse et chemins qui deviennent des noms spéciaux Win32.
-fn valid_rel(name: &str) -> Result<(PathBuf, String), String> {
+pub(crate) fn valid_rel(name: &str) -> Result<(PathBuf, String), String> {
     if name.is_empty() || name.len() > MAX_REL_PATH_BYTES || name.starts_with('/') ||
         name.contains('\\') || name.contains('\0') { return Err(format!("Chemin ZIP dangereux ou trop long : {name:?}")); }
     let mut rel = PathBuf::new();
@@ -60,6 +60,11 @@ fn inspect_zip<R: Read + io::Seek>(archive: &mut zip::ZipArchive<R>) -> Result<V
         }) { return Err(format!("Liens et fichiers spéciaux interdits : {}", entry.name())); }
         let is_dir = entry.is_dir();
         let (rel, key) = valid_rel(entry.name())?;
+        // A normal backup is taken outside the exclusive draw commit. Never
+        // install a pending journal from an imported backup over active data.
+        if key == ".gamedraw-draw-pending.json" {
+            return Err("Sauvegarde contenant un tirage inachevé : récupère-le dans son dossier d’origine avant export.".into());
+        }
         if entry.enclosed_name().is_none() { return Err(format!("Chemin hors dossier : {}", entry.name())); }
         if !explicit.insert(key.clone()) { return Err(format!("Nom dupliqué dans le ZIP : {}", entry.name())); }
         let parts: Vec<&str> = key.split('/').collect();
@@ -89,7 +94,7 @@ fn inspect_zip<R: Read + io::Seek>(archive: &mut zip::ZipArchive<R>) -> Result<V
     Ok(entries)
 }
 
-fn new_sibling(root: &Path, label: &str, create: bool) -> Result<PathBuf, String> {
+pub(crate) fn new_sibling(root: &Path, label: &str, create: bool) -> Result<PathBuf, String> {
     let parent = root.parent().ok_or("Dossier de données sans parent")?;
     let basename = root.file_name().and_then(|s| s.to_str()).ok_or("Dossier de données invalide")?;
     let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|e| e.to_string())?.as_nanos();
@@ -133,7 +138,7 @@ fn validate_json(stage: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn pending_marker(root: &Path) -> Result<PathBuf, String> {
+pub(crate) fn pending_marker(root: &Path) -> Result<PathBuf, String> {
     let parent = root.parent().ok_or("Dossier de données sans parent")?;
     let basename = root.file_name().and_then(|s| s.to_str()).ok_or("Nom de données invalide")?;
     Ok(parent.join(format!(".{basename}-restore-pending")))
@@ -161,10 +166,124 @@ fn write_pending_marker(marker: &Path, previous: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Publish a completed file without replacing an existing backup, even if it
+/// appeared after preflight. Both names are in the same destination directory.
+#[cfg(windows)]
+pub(crate) fn publish_backup(source: &Path, dest: &Path) -> io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    #[link(name = "kernel32")]
+    extern "system" { fn MoveFileW(existing: *const u16, new: *const u16) -> i32; }
+    let wide = |p: &Path| p.as_os_str().encode_wide().chain(std::iter::once(0)).collect::<Vec<_>>();
+    let a = wide(source); let b = wide(dest);
+    if unsafe { MoveFileW(a.as_ptr(), b.as_ptr()) } == 0 { Err(io::Error::last_os_error()) } else { Ok(()) }
+}
+#[cfg(not(windows))]
+pub(crate) fn publish_backup(source: &Path, dest: &Path) -> io::Result<()> {
+    fs::hard_link(source, dest)
+}
+
+pub(crate) fn path_within(path: &Path, root: &Path) -> bool {
+    #[cfg(windows)]
+    { let p = path.to_string_lossy().to_lowercase(); let r = root.to_string_lossy().to_lowercase();
+      p == r || p.starts_with(&format!("{}\\", r.trim_end_matches('\\'))) }
+    #[cfg(not(windows))]
+    { path.starts_with(root) }
+}
+
+pub(crate) fn reject_special(metadata: &fs::Metadata) -> Result<(), String> {
+    if metadata.file_type().is_symlink() || !(metadata.is_file() || metadata.is_dir()) {
+        return Err("Lien ou fichier spécial interdit dans la sauvegarde".into());
+    }
+    #[cfg(windows)]
+    { use std::os::windows::fs::MetadataExt;
+      if metadata.file_attributes() & 0x400 != 0 { return Err("Point de réanalyse Windows interdit dans la sauvegarde".into()); } }
+    Ok(())
+}
+
+/// The caller holds the exclusive data gate for the entire operation. Never
+/// write inside AppData, never truncate an older backup, and verify the actual
+/// completed archive (including decryption and CRC) before publishing it.
+pub fn export_backup(root: &Path, destination: &Path, password: Option<&str>) -> Result<(), String> {
+    if present_metadata(&pending_marker(root)?)?.is_some() || crate::draw_transaction::pending(root)? {
+        return Err("Récupération des données nécessaire avant sauvegarde".into());
+    }
+    if !real_directory(root)? { return Err("Dossier de données absent".into()); }
+    let root = fs::canonicalize(root).map_err(|e| format!("Dossier de données : {e}"))?;
+    let parent = destination.parent().filter(|p| !p.as_os_str().is_empty()).ok_or("Destination absolue requise")?;
+    if !destination.is_absolute() { return Err("Destination absolue requise".into()); }
+    let parent = fs::canonicalize(parent).map_err(|e| format!("Dossier de destination : {e}"))?;
+    if path_within(&parent, &root) { return Err("Choisis un dossier hors des données GameDraw".into()); }
+    let name = destination.file_name().and_then(|n| n.to_str()).ok_or("Nom de sauvegarde invalide")?;
+    valid_rel(name)?;
+    if !name.to_ascii_lowercase().ends_with(".zip") { return Err("Extension .zip requise".into()); }
+    let destination = parent.join(name);
+    match fs::symlink_metadata(&destination) {
+        Ok(_) => return Err("Une sauvegarde ou un fichier existe déjà : choisis un autre nom".into()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => (),
+        Err(e) => return Err(format!("Destination inaccessible : {e}")),
+    }
+    let password = password.filter(|p| !p.trim().is_empty());
+    let stage = new_sibling(&destination, "export-stage", true)?;
+    let temporary = stage.join("backup.part");
+    let result = (|| -> Result<(), String> {
+        let file = OpenOptions::new().write(true).create_new(true).open(&temporary).map_err(|e| e.to_string())?;
+        let mut zip = zip::ZipWriter::new(file);
+        let options: zip::write::FileOptions<()> = zip::write::FileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+        let mut count = 0usize;
+        let mut total = 0u64;
+        for entry in walkdir::WalkDir::new(&root).min_depth(1).follow_links(false) {
+            let entry = entry.map_err(|e| format!("Parcours incomplet : {e}"))?;
+            let meta = fs::symlink_metadata(entry.path()).map_err(|e| e.to_string())?;
+            reject_special(&meta)?;
+            let rel = entry.path().strip_prefix(&root).map_err(|e| e.to_string())?;
+            let name = rel.to_str().ok_or("Nom non Unicode dans les données")?.replace('\\', "/");
+            valid_rel(&name)?;
+            count += 1;
+            if count > MAX_ENTRIES { return Err("Trop de fichiers pour une sauvegarde restaurable".into()); }
+            if meta.is_dir() {
+                zip.add_directory(format!("{name}/"), options.clone()).map_err(|e| e.to_string())?;
+            } else {
+                if meta.len() > MAX_FILE_BYTES { return Err(format!("Fichier trop volumineux : {name}")); }
+                total = total.checked_add(meta.len()).ok_or("Taille ZIP trop importante")?;
+                if total > MAX_TOTAL_BYTES { return Err("Sauvegarde décompressée trop volumineuse (4 Gio max)".into()); }
+                let file = File::open(entry.path()).map_err(|e| e.to_string())?;
+                let opt = match password { Some(pw) => options.clone().with_aes_encryption(zip::AesMode::Aes256, pw), None => options.clone() };
+                zip.start_file(&name, opt).map_err(|e| e.to_string())?;
+                let copied = io::copy(&mut file.take(meta.len() + 1), &mut zip).map_err(|e| e.to_string())?;
+                if copied != meta.len() { return Err(format!("Fichier modifié pendant la sauvegarde : {name}")); }
+            }
+        }
+        validate_json(&root)?;
+        let file = zip.finish().map_err(|e| e.to_string())?;
+        file.sync_all().map_err(|e| e.to_string())?;
+        drop(file);
+        let mut archive = zip::ZipArchive::new(File::open(&temporary).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+        let plan = inspect_zip(&mut archive)?;
+        for item in plan.iter().filter(|item| !item.is_dir) {
+            let mut entry = match password {
+                Some(pw) => archive.by_index_decrypt(item.index, pw.as_bytes()),
+                None => archive.by_index(item.index),
+            }.map_err(|e| format!("Vérification de la sauvegarde : {e}"))?;
+            let copied = io::copy(&mut entry.by_ref().take(item.size + 1), &mut io::sink()).map_err(|e| e.to_string())?;
+            if copied != item.size { return Err("Taille incohérente après relecture du ZIP".into()); }
+        }
+        drop(archive);
+        publish_backup(&temporary, &destination).map_err(|e| format!("Publication sans écrasement impossible : {e}"))?;
+        Ok(())
+    })();
+    // The final destination is never removed, even after a publishing error.
+    let _ = fs::remove_dir_all(&stage);
+    result
+}
+
 /// Réserve une copie de repli du dossier actif. La copie n'est pas supprimée
 /// après succès et reste réutilisable manuellement. Bascule par renames sur le
 /// même volume ; si Windows bloque la bascule, les données actives sont intactes.
 pub fn import_backup(root: &Path, source: &Path, password: Option<&str>) -> Result<Option<PathBuf>, String> {
+    if present_metadata(&pending_marker(root)?)?.is_some() || crate::draw_transaction::pending(root)? {
+        return Err("Récupération des données nécessaire avant restauration".into());
+    }
+    real_directory(root)?;
     let parent = root.parent().ok_or("Dossier GameDraw invalide")?;
     fs::create_dir_all(parent).map_err(|e| format!("Accès au dossier de données : {e}"))?;
     let file = File::open(source).map_err(|e| format!("Ouverture du ZIP : {e}"))?;
@@ -238,33 +357,100 @@ pub fn import_backup(root: &Path, source: &Path, password: Option<&str>) -> Resu
         let _ = fs::remove_file(&marker);
         return Err(format!("Restauration annulée, anciennes données conservées : {e}"));
     }
-    if rollback.is_some() { let _ = fs::remove_file(&marker); }
+    if rollback.is_some() {
+        // Activation has already committed. Do not turn cleanup failure into
+        // a retryable restore error: the caller must seal and restart.
+        if let Err(e) = fs::remove_file(&marker) {
+            eprintln!("[GameDraw] Données activées ; nettoyage du marqueur : {e}. Redémarrage nécessaire.");
+        }
+    }
 
     Ok(rollback)
 }
 
-/// Après une interruption entre le déplacement du dossier et la bascule,
-/// restaure le dossier conservé si le répertoire de données est manquant.
-/// Ne touche JAMAIS à un répertoire GameDraw existant.
-pub fn recover_if_interrupted(root: &Path) -> Result<(), String> {
-    let marker = pending_marker(root)?;
-    if !marker.exists() { return Ok(()); }
-    if root.exists() {
-        // Si la nouvelle version est déjà en place, le commit a réussi.
-        let _ = fs::remove_file(&marker);
-        return Ok(());
+/// Distinguish missing from inaccessible, and do not follow a symlink.
+fn present_metadata(path: &Path) -> Result<Option<fs::Metadata>, String> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) => Ok(Some(meta)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("Accès à {path:?} : {e}")),
     }
-    let parent = root.parent().ok_or("Dossier de données invalide")?;
+}
+fn real_directory(path: &Path) -> Result<bool, String> {
+    match present_metadata(path)? {
+        Some(meta) => { reject_special(&meta)?; if !meta.is_dir() { return Err(format!("Dossier attendu : {path:?}")); } Ok(true) },
+        None => Ok(false),
+    }
+}
+fn known_data_exists(root: &Path) -> Result<bool, String> {
+    let mut found = false;
+    for name in ["config.json", "plateformes.json", "session.json", "historique.json", "badges.json"] {
+        if let Some(meta) = present_metadata(&root.join(name))? {
+            reject_special(&meta)?;
+            if !meta.is_file() { return Err(format!("Fichier de données attendu : {name}")); }
+            found = true;
+        }
+    }
+    let games = root.join("jeux");
+    if real_directory(&games)? {
+        for item in fs::read_dir(games).map_err(|e| e.to_string())? {
+            let item = item.map_err(|e| e.to_string())?;
+            let meta = fs::symlink_metadata(item.path()).map_err(|e| e.to_string())?;
+            reject_special(&meta)?;
+            if item.path().extension().is_some_and(|ext| ext == "json") {
+                if !meta.is_file() { return Err(format!("Bibliothèque attendue : {:?}", item.path())); }
+                found = true;
+            }
+        }
+    }
+    Ok(found)
+}
+/// A failed transport/restore may only reopen the renderer when native state
+/// has no recovery marker. Caller owns the native exclusive guard.
+pub fn can_resume(root: &Path) -> Result<bool, String> {
+    Ok(real_directory(root)? && present_metadata(&pending_marker(root)?)?.is_none()
+        && !crate::draw_transaction::pending(root)?)
+}
+fn read_recovery_name(root: &Path, marker: &Path, meta: &fs::Metadata) -> Result<String, String> {
+    reject_special(meta)?;
+    if !meta.is_file() || meta.len() == 0 || meta.len() > 1024 { return Err("Marqueur de récupération invalide".into()); }
+    let mut name = String::new();
+    File::open(marker).map_err(|e| e.to_string())?.take(1025).read_to_string(&mut name).map_err(|e| format!("Lecture marqueur : {e}"))?;
     let basename = root.file_name().and_then(|s| s.to_str()).ok_or("Nom du dossier de données invalide")?;
-    let name = fs::read_to_string(&marker).map_err(|e| format!("Lecture marqueur : {e}"))?;
-    if !name.starts_with(&format!(".{basename}-pre-restore-")) ||
-        name.contains('/') || name.contains('\\') || name.contains("..") {
+    let prefix = format!(".{basename}-pre-restore-");
+    let suffix = name.strip_prefix(&prefix).ok_or("Marqueur de récupération illisible ou dangereux")?;
+    let parts: Vec<_> = suffix.split('-').collect();
+    if name.len() > 1024 || parts.len() != 3 || parts.iter().any(|p| p.is_empty() || !p.bytes().all(|b| b.is_ascii_digit())) {
         return Err("Marqueur de récupération illisible ou dangereux".into());
     }
+    Ok(name)
+}
+/// Never delete a marker simply because AppData exists. An empty directory
+/// could have been recreated by another process after an interrupted swap.
+/// Preserve both folders and stop startup when evidence is ambiguous.
+pub fn recover_if_interrupted(root: &Path) -> Result<(), String> {
+    let marker = pending_marker(root)?;
+    let Some(meta) = present_metadata(&marker)? else { return Ok(()); };
+    let name = read_recovery_name(root, &marker, &meta)?;
+    let parent = root.parent().ok_or("Dossier de données invalide")?;
     let previous = parent.join(name);
-    if !previous.is_dir() { return Err(format!("Copie de récupération manquante : {previous:?}")); }
-    fs::rename(&previous, root).map_err(|e| format!("Récupération interrompue : {e} ; données conservées dans {previous:?}"))?;
-    let _ = fs::remove_file(&marker);
+    let active_exists = real_directory(root)?;
+    let previous_exists = real_directory(&previous)?;
+    if active_exists {
+        if !known_data_exists(root)? {
+            return Err(format!("Dossier actif vide ou non reconnu ; marqueur et copie conservés : {previous:?}"));
+        }
+        // Even a missing previous copy cannot justify clearing an invalid active root.
+        validate_json(root)?;
+    } else {
+        if !previous_exists { return Err(format!("Copie de récupération manquante : {previous:?}")); }
+        if !known_data_exists(&previous)? {
+            return Err(format!("Copie de récupération vide ou non reconnue : {previous:?}"));
+        }
+        validate_json(&previous)?;
+        fs::rename(&previous, root).map_err(|e| format!("Récupération interrompue : {e} ; données conservées dans {previous:?}"))?;
+    }
+    fs::remove_file(&marker).map_err(|e| format!("Impossible de retirer le marqueur après récupération : {e}"))?;
     Ok(())
 }
 
@@ -310,6 +496,80 @@ mod integration_tests {
         }
     }
     impl Drop for Fixture { fn drop(&mut self) { let _ = fs::remove_dir_all(&self.base); } }
+
+    fn export_fixture(fixture: &Fixture) -> PathBuf {
+        let root = fixture.root();
+        fs::create_dir_all(root.join("images/steam")).unwrap();
+        fs::create_dir_all(root.join("jeux")).unwrap();
+        fs::write(root.join("config.json"), r#"{"langue":"fr"}"#).unwrap();
+        fs::write(root.join("plateformes.json"), "[]").unwrap();
+        for name in ["session.json", "historique.json", "badges.json"] { fs::write(root.join(name), "{}").unwrap(); }
+        fs::write(root.join("jeux/steam.json"), r#"{"jeux":[]}"#).unwrap();
+        fs::write(root.join("images/steam/cover.png"), [0, 1, 2, 255]).unwrap();
+        root
+    }
+    #[test]
+    fn export_roundtrip_plain_and_encrypted_preserves_bytes() {
+        for password in [None, Some("clé test ,;#")] {
+            let f = Fixture::new(); let root = export_fixture(&f);
+            let dest = f.base.join("export.zip");
+            export_backup(&root, &dest, password).unwrap();
+            let restored = f.base.join("restored");
+            import_backup(&restored, &dest, password).unwrap();
+            for item in ["config.json", "plateformes.json", "session.json", "historique.json", "badges.json", "jeux/steam.json", "images/steam/cover.png"] {
+                assert_eq!(fs::read(root.join(item)).unwrap(), fs::read(restored.join(item)).unwrap());
+            }
+        }
+    }
+    #[test]
+    fn export_never_overwrites_or_writes_inside_data() {
+        let f = Fixture::new(); let root = export_fixture(&f);
+        let dest = f.base.join("existing.zip"); fs::write(&dest, "SAFE").unwrap();
+        assert!(export_backup(&root, &dest, None).is_err());
+        assert_eq!(fs::read(&dest).unwrap(), b"SAFE");
+        assert!(export_backup(&root, &root.join("inside.zip"), None).is_err());
+        assert!(!root.join("inside.zip").exists());
+    }
+    #[test]
+    fn export_refuses_pending_recovery_and_invalid_json() {
+        let f = Fixture::new(); let root = export_fixture(&f); let dest = f.base.join("export.zip");
+        let marker = root.join(".gamedraw-draw-pending.json"); fs::write(&marker, "{}").unwrap();
+        assert!(export_backup(&root, &dest, None).is_err()); fs::remove_file(marker).unwrap();
+        fs::write(root.join("config.json"), "not json").unwrap();
+        assert!(export_backup(&root, &dest, None).is_err()); assert!(!dest.exists());
+        assert!(!fs::read_dir(&f.base).unwrap().any(|e| e.unwrap().file_name().to_string_lossy().contains("export-stage")));
+    }
+    #[test]
+    fn publish_backup_refuses_destination_created_after_preflight() {
+        let f = Fixture::new(); let old = f.base.join("old.zip"); let new = f.base.join("staged.part");
+        fs::write(&old, "SAFE").unwrap(); fs::write(&new, "NEW").unwrap();
+        assert!(publish_backup(&new, &old).is_err());
+        assert_eq!(fs::read(&old).unwrap(), b"SAFE"); assert_eq!(fs::read(&new).unwrap(), b"NEW");
+    }
+    #[test]
+    fn export_refuses_file_exceeding_restore_budget() {
+        let f = Fixture::new(); let root = export_fixture(&f); let dest = f.base.join("export.zip");
+        File::create(root.join("oversize.bin")).unwrap().set_len(MAX_FILE_BYTES + 1).unwrap();
+        assert!(export_backup(&root, &dest, None).is_err()); assert!(!dest.exists());
+    }
+    #[cfg(unix)]
+    #[test]
+    fn export_refuses_symlink() {
+        let f = Fixture::new(); let root = export_fixture(&f); let dest = f.base.join("export.zip");
+        std::os::unix::fs::symlink(root.join("config.json"), root.join("linked.json")).unwrap();
+        assert!(export_backup(&root, &dest, None).is_err()); assert!(!dest.exists());
+    }
+
+    #[test]
+    fn pending_draw_in_import_is_refused_before_replacement() {
+        let fixture = Fixture::new();
+        let root = fixture.root();
+        fs::create_dir(&root).unwrap();
+        fs::write(root.join("config.json"), r#"{"langue":"fr"}"#).unwrap();
+        let archive = fixture.zip(&[("config.json", r#"{"langue":"en"}"#), (".gamedraw-draw-pending.json", "{}")]);
+        assert!(import_backup(&root, &archive, None).is_err());
+        assert_eq!(fs::read_to_string(root.join("config.json")).unwrap(), r#"{"langue":"fr"}"#);
+    }
 
     #[test]
     fn old_data_preserved_after_success() {
@@ -415,4 +675,100 @@ mod integration_tests {
         assert!(root.join("config.json").exists());
         assert!(!backup.exists());
     }
+    #[test]
+    fn recovery_refuses_empty_active_directory_and_preserves_previous() {
+        let f = Fixture::new(); let root = f.root(); fs::create_dir(&root).unwrap();
+        let previous = new_sibling(&root, "pre-restore", true).unwrap();
+        fs::write(previous.join("config.json"), "{}").unwrap();
+        let marker = pending_marker(&root).unwrap(); write_pending_marker(&marker, &previous).unwrap();
+        assert!(recover_if_interrupted(&root).is_err());
+        assert!(marker.exists()); assert!(previous.join("config.json").exists());
+        assert!(!root.join("config.json").exists()); assert!(!can_resume(&root).unwrap());
+    }
+    #[test]
+    fn recovery_rejects_malformed_marker_even_with_active_data() {
+        let f = Fixture::new(); let root = export_fixture(&f); let marker = pending_marker(&root).unwrap();
+        for bad in ["../escape", ".GameDrawData-pre-restore-invalid", ""] {
+            fs::write(&marker, bad).unwrap(); assert!(recover_if_interrupted(&root).is_err());
+            assert_eq!(fs::read_to_string(&marker).unwrap(), bad);
+        }
+        fs::write(&marker, "9".repeat(1025)).unwrap(); assert!(recover_if_interrupted(&root).is_err());
+        assert!(marker.exists());
+    }
+    #[test]
+    fn recovery_acknowledges_recognized_active_and_keeps_old_copy() {
+        let f = Fixture::new(); let root = export_fixture(&f);
+        let previous = new_sibling(&root, "pre-restore", true).unwrap();
+        fs::write(previous.join("config.json"), r#"{"langue":"en"}"#).unwrap();
+        let marker = pending_marker(&root).unwrap(); write_pending_marker(&marker, &previous).unwrap();
+        recover_if_interrupted(&root).unwrap(); assert!(!marker.exists());
+        assert_eq!(fs::read_to_string(previous.join("config.json")).unwrap(), r#"{"langue":"en"}"#);
+        assert!(can_resume(&root).unwrap());
+    }
+    #[test]
+    fn recovery_refuses_invalid_active_json_after_swap() {
+        let f = Fixture::new(); let root = export_fixture(&f);
+        let previous = new_sibling(&root, "pre-restore", true).unwrap();
+        fs::write(previous.join("config.json"), "{}").unwrap();
+        let marker = pending_marker(&root).unwrap(); write_pending_marker(&marker, &previous).unwrap();
+        fs::write(root.join("config.json"), "bad").unwrap(); assert!(recover_if_interrupted(&root).is_err());
+        assert!(marker.exists()); assert!(previous.exists());
+    }
+    #[test]
+    fn recovery_refuses_empty_or_invalid_previous_before_rename() {
+        let f = Fixture::new(); let root = f.root();
+        let previous = new_sibling(&root, "pre-restore", true).unwrap();
+        let marker = pending_marker(&root).unwrap(); write_pending_marker(&marker, &previous).unwrap();
+        assert!(recover_if_interrupted(&root).is_err());
+        assert!(!root.exists()); assert!(previous.exists()); assert!(marker.exists());
+        fs::write(previous.join("config.json"), "bad").unwrap();
+        assert!(recover_if_interrupted(&root).is_err());
+        assert!(!root.exists()); assert!(marker.exists());
+        assert_eq!(fs::read_to_string(previous.join("config.json")).unwrap(), "bad");
+    }
+    #[test]
+    fn recovery_validates_active_even_if_previous_not_present() {
+        let f = Fixture::new(); let root = export_fixture(&f);
+        let previous = new_sibling(&root, "pre-restore", false).unwrap();
+        let marker = pending_marker(&root).unwrap(); write_pending_marker(&marker, &previous).unwrap();
+        fs::write(root.join("config.json"), "bad").unwrap();
+        assert!(recover_if_interrupted(&root).is_err()); assert!(marker.exists());
+        fs::write(root.join("config.json"), "{}").unwrap();
+        recover_if_interrupted(&root).unwrap(); assert!(!marker.exists());
+    }
+    #[cfg(unix)]
+    #[test]
+    fn export_refuses_symlink_root_and_dangling_marker() {
+        let f = Fixture::new(); let root = export_fixture(&f);
+        let alias = f.base.join("alias");
+        std::os::unix::fs::symlink(&root, &alias).unwrap();
+        let dest = f.base.join("alias-export.zip");
+        assert!(export_backup(&alias, &dest, None).is_err()); assert!(!dest.exists());
+        let marker = pending_marker(&root).unwrap();
+        std::os::unix::fs::symlink(f.base.join("missing"), &marker).unwrap();
+        assert!(export_backup(&root, &dest, None).is_err()); assert!(!dest.exists());
+        assert!(fs::symlink_metadata(&marker).is_ok());
+    }
+    #[test]
+    fn import_refuses_pending_marker_even_when_root_missing() {
+        let f = Fixture::new(); let root = f.root(); let previous = new_sibling(&root, "pre-restore", true).unwrap();
+        let marker = pending_marker(&root).unwrap(); write_pending_marker(&marker, &previous).unwrap();
+        let archive = f.zip(&[("config.json", "{}")]);
+        assert!(import_backup(&root, &archive, None).is_err()); assert!(!root.exists());
+        assert!(marker.exists()); assert!(previous.exists()); assert!(!can_resume(&root).unwrap());
+    }
+    #[test]
+    fn resume_refuses_pending_draw() {
+        let f = Fixture::new(); let root = export_fixture(&f); assert!(can_resume(&root).unwrap());
+        fs::write(root.join(".gamedraw-draw-pending.json"), "{}").unwrap(); assert!(!can_resume(&root).unwrap());
+    }
+    #[cfg(unix)]
+    #[test]
+    fn recovery_refuses_symlinked_previous() {
+        let f = Fixture::new(); let root = f.root(); let previous = new_sibling(&root, "pre-restore", false).unwrap();
+        std::os::unix::fs::symlink(&f.base, &previous).unwrap();
+        let marker = pending_marker(&root).unwrap(); write_pending_marker(&marker, &previous).unwrap();
+        assert!(recover_if_interrupted(&root).is_err()); assert!(marker.exists()); assert!(!root.exists());
+    }
+
 }

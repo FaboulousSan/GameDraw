@@ -22,3 +22,9 @@ export function classifyCoverSource(input: string | null | undefined): CoverSour
   }
   return { kind: "local", value };
 }
+
+/** Bind provider results to the exact search and destination game. */
+export type CoverSearchIdentity = Readonly<{ source: "rawg" | "steam"; query: string; gameId: string; platformId: string }>;
+export function sameCoverSearch(a: CoverSearchIdentity | null, b: CoverSearchIdentity): boolean {
+  return a !== null && a.source === b.source && a.query === b.query && a.gameId === b.gameId && a.platformId === b.platformId;
+}
