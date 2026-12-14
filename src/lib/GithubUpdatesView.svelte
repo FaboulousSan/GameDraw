@@ -3,7 +3,7 @@
   import { onMount, onDestroy, tick } from "svelte";
   import { Download, RefreshCw, ExternalLink, CheckCircle2, AlertTriangle, GitBranch, ShieldCheck, FolderOpen } from "@lucide/svelte";
   import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
-  import { downloadBusy, downloadPercent } from "./update-download";
+  import { downloadBusy, downloadPercent, downloadStages } from "./update-download";
   import { invoke } from "@tauri-apps/api/core";
   import { SIGNED_UPDATER_QUALIFICATION, SIGNED_INSTALL_QUALIFICATION } from "./signed-updater-capability";
   import { api, updateDownloadState, persistenceStatus, checkPersistence, nativePersistenceStatus, testUpdateHandoff, installQualifiedUpdate, finishPortableHandoff, type GithubRelease } from "./api";
@@ -229,6 +229,12 @@
   let totalBytes = $derived($updateDownloadState.total);
   let progress = $derived(downloadPercent($updateDownloadState));
   let transferPhase = $derived($updateDownloadState.phase);
+  let transferSteps = $derived(downloadStages($updateDownloadState));
+  let qualificationBusy = $derived(installing || confirmingInstall || checkingSignature || checkingHandoff);
+  let transferLabels = $derived([tr(config.langue,"Réception","Transfer"),"SHA-256",tr(config.langue,"Fichier prêt","File ready")]);
+  function stepLabel(value: string) {
+    return value === "complete" ? tr(config.langue,"Terminé","Complete") : value === "failed" ? tr(config.langue,"Échec","Failed") : value === "current" ? tr(config.langue,"En cours","In progress") : tr(config.langue,"En attente","Pending");
+  }
   let selectedAsset = $state("");
   let eligibleAssets = $derived(assetsPourEdition(release?.assets ?? [], edition));
   let selectedTarget = $derived(selectedDownloadAsset(release, selectedAsset, edition));
@@ -269,7 +275,7 @@
     onConfigChange({ ...config, updatesChannel: channel, updatesAutoDownload: false });
   }
   async function verifier() {
-    if (cacheBusy || loading || downloading || confirmingDownload) return;
+    if (cacheBusy || loading || downloading || confirmingDownload || qualificationBusy) return;
     const repo = OFFICIAL_REPO;
     const requestedChannel = config.updatesChannel;
     if (!repo) { status = tr(config.langue, "Renseigne d'abord le dépôt GitHub officiel.", "Enter the official GitHub repository first."); return; }
@@ -286,14 +292,14 @@
         selectedAsset = assetPourEdition(found.assets, edition);
         status = tr(config.langue, `Nouvelle version ${found.version} détectée.`, `New version ${found.version} available.`);
       } else {
-        status = tr(config.langue, "Aucune version plus récente pour ce canal.", "No newer version on this channel.");
+        status = tr(config.langue, "Tu es à jour sur ce canal.", "You’re up to date on this channel.");
       }
     } catch (e) {
       if (cacheViewAlive && config.updatesChannel === requestedChannel) status = `${tr(config.langue, "Vérification impossible", "Could not check for updates")} : ${String(e)}`;
     } finally { loading = false; }
   }
   async function telecharger() {
-    if (!cacheViewAlive || !runtimeReady || cacheBusy || !release || !selectedTarget || downloading || loading || confirmingDownload) return;
+    if (!cacheViewAlive || !runtimeReady || cacheBusy || !release || !selectedTarget || downloading || loading || confirmingDownload || qualificationBusy) return;
     const requestedRelease = { tag: release.tag };
     const requestedAsset = selectedAsset;
     const requestedEdition = edition;
@@ -304,11 +310,11 @@
     let oui = false;
     try {
       oui = await confirmer(tr(config.langue,
-        `Télécharger ${requestedAsset} depuis ${OFFICIAL_REPO} vers Téléchargements avec contrôle SHA-256 ? GameDraw ne lancera PAS ce fichier.`,
-        `Download ${requestedAsset} from ${OFFICIAL_REPO} to Downloads with SHA-256 verification? GameDraw will NOT run this file.`));
+        `Télécharger ${requestedAsset} depuis ${OFFICIAL_REPO} ? Le fichier sera vérifié et enregistré dans Téléchargements, sans installation automatique.`,
+        `Download ${requestedAsset} from ${OFFICIAL_REPO}? The file will be verified and saved in Downloads, without automatic installation.`));
     } finally { confirmingDownload = false; }
     // Never use consent for a different asset/release after asynchronous confirmation.
-    if (!oui || !cacheViewAlive || !runtimeReady || cacheBusy || loading || release?.tag !== requestedRelease.tag || selectedAsset !== requestedAsset || edition !== requestedEdition || config.updatesChannel !== requestedChannel || exe !== requestedExe || selectedTarget?.digest !== target.digest || selectedTarget?.size !== target.size || downloading) return;
+    if (!oui || !cacheViewAlive || !runtimeReady || cacheBusy || loading || release?.tag !== requestedRelease.tag || selectedAsset !== requestedAsset || edition !== requestedEdition || config.updatesChannel !== requestedChannel || exe !== requestedExe || selectedTarget?.digest !== target.digest || selectedTarget?.size !== target.size || downloading || qualificationBusy) return;
     status = "";
     try {
       await api.githubReleaseDownload({repository: OFFICIAL_REPO, tag: requestedRelease.tag, assetName: requestedAsset, digest: target.digest, size: target.size, channel: requestedChannel, exe: requestedExe});
@@ -320,42 +326,115 @@
 
 <div class="gd-updater">
   <div class="carte-reglage updater-hero">
-    <div class="updater-heading"><span class="update-emblem"><svg viewBox="0 0 48 48" aria-hidden="true"><rect x="3" y="3" width="42" height="42" rx="13" fill="none" stroke="currentColor" stroke-dasharray="3 5"/><path d="M15 3h18a12 12 0 0 1 12 12" stroke="currentColor" fill="none" stroke-linecap="round"/></svg><RefreshCw size={21}/></span><div>
+    <div class="updater-heading"><span class="update-emblem gd-emblem" aria-hidden="true"><RefreshCw size={21}/></span><div>
       <strong>{tr(config.langue, "Mises à jour GameDraw", "GameDraw updates")}</strong>
-      <p class="aide">{tr(config.langue, `Version en cours : ${APP_VERSION} · ${APP_BUILD}`, `Current version: ${APP_VERSION} · ${APP_BUILD}`)}</p>
+      <p class="aide">{tr(config.langue, `Version actuelle : ${APP_VERSION}`, `Current version: ${APP_VERSION}`)}</p>
     </div></div>
-    <p class="aide">{tr(config.langue,
-      "Recherche les versions du dépôt officiel FaboulousSan/GameDraw. Détection désactivable : jamais de téléchargement sans accord.",
-      "Checks the official FaboulousSan/GameDraw releases. Disable checks any time; downloads require your approval.")}</p>
-
+    <button type="button" class="btn-sgdb-action updater-check gd-glossy-primary" onclick={verifier} disabled={cacheBusy || loading || downloading || confirmingDownload || qualificationBusy}>
+      <RefreshCw size={16} class={loading ? "updater-spin" : ""}/>{loading ? tr(config.langue, "Recherche…", "Checking…") : tr(config.langue, "Rechercher une mise à jour", "Check for updates")}
+    </button>
+    {#if status}<p class="updater-status" role="status">{status}</p>{/if}
+    {#if automatic && config.updatesAutoCheck}<p class="aide">{tr(config.langue,"Téléchargement automatique activé (sans installation).","Automatic download enabled (no installation).")}</p>{/if}
+    <div class="ligne-toggle">
+      <span>{tr(config.langue, "Vérifier automatiquement au démarrage", "Automatically check on startup")}</span>
+      <button type="button" class="toggle gd-switch" role="switch" aria-checked={config.updatesAutoCheck} class:actif={config.updatesAutoCheck} aria-label={tr(config.langue, "Vérification automatique", "Automatic checking")} onclick={() => onConfigChange({ ...config, updatesAutoCheck: !config.updatesAutoCheck, updatesConsentAnswered: true })}>
+        <span class="pastille"></span>
+      </button>
+    </div>
   </div>
 
   {#if $updateDownloadState.phase !== "idle"}
-    <div class="carte-reglage transfer-card" use:motionEntrance>
+    <div class="carte-reglage transfer-card" class:transfer-ready={transferPhase === "ready"} class:transfer-failed={transferPhase === "error"} use:motionEntrance>
       <div class="transfer-top">
-        <div class="transfer-icon" class:transfer-error={$updateDownloadState.phase === "error"}>
+        <div class="transfer-icon gd-emblem" class:transfer-error={$updateDownloadState.phase === "error"}>
           {#if $updateDownloadState.phase === "ready"}<CheckCircle2 size={21}/>{:else if $updateDownloadState.phase === "error"}<AlertTriangle size={21}/>{:else if $updateDownloadState.phase === "verifying"}<ShieldCheck size={21}/>{:else}<Download size={21}/>{/if}
         </div>
-        <div class="transfer-title"><strong>{tr(config.langue,"Transfert de mise à jour", "Update transfer")}</strong><p class="aide">{$updateDownloadState.request?.assetName}</p></div>
-        {#if downloading}<span class="transfer-percent">{progress}%</span>{/if}
+        <div class="transfer-title"><strong>{tr(config.langue,"Téléchargement", "Download")}</strong></div>
+        {#if transferPhase === "ready"}<span class="transfer-percent transfer-state">{tr(config.langue,"Vérifié","Verified")}</span>{:else if transferPhase === "error"}<span class="transfer-percent transfer-state">{tr(config.langue,"Échec","Failed")}</span>{:else}<span class="transfer-percent">{progress}% <small>{tr(config.langue,"reçus","received")}</small></span>{/if}
       </div>
-      {#if downloading}
+      {#if transferPhase !== "idle"}
         <div class="updater-progress" role="progressbar" aria-label={tr(config.langue, "Octets téléchargés", "Downloaded bytes")} aria-valuemin="0" aria-valuemax="100" aria-valuenow={progress}>
           <span style={`transform:scaleX(${progress / 100})`}></span>
         </div>
         <p class="aide transfer-bytes">{(receivedBytes / 1024 / 1024).toFixed(1)} / {(totalBytes / 1024 / 1024).toFixed(1)} {tr(config.langue,"Mio","MiB")}</p>
       {/if}
+      <details class="updater-disclosure transfer-details"><summary>{tr(config.langue,"Détails du téléchargement","Download details")}</summary>
       <div class="transfer-steps" role="group" aria-label={tr(config.langue,"Étapes du transfert","Transfer steps")}>
-        <span class:step-current={transferPhase === "connecting" || transferPhase === "receiving"} class:step-complete={transferPhase === "verifying" || transferPhase === "ready"} aria-current={transferPhase === "connecting" || transferPhase === "receiving" ? "step" : undefined}>1 · {tr(config.langue,"Réception","Transfer")}</span>
-        <span class:step-current={transferPhase === "verifying"} class:step-complete={transferPhase === "ready"} aria-current={transferPhase === "verifying" ? "step" : undefined}>2 · SHA-256</span>
-        <span class:step-current={transferPhase === "ready"} aria-current={transferPhase === "ready" ? "step" : undefined}>3 · {tr(config.langue,"Fichier prêt","File ready")}</span>
+        {#each transferSteps as step, i}
+          <span class:step-current={step === "current"} class:step-complete={step === "complete"} class:step-failed={step === "failed"} aria-current={step === "current" ? "step" : undefined}>
+            <span class="transfer-step-heading">{#if step === "complete"}<CheckCircle2 size={15}/>{:else if step === "failed"}<AlertTriangle size={15}/>{:else}<span class="transfer-step-number">{i + 1}</span>{/if}{transferLabels[i]}</span>
+            <small>{stepLabel(step)}</small>
+          </span>
+        {/each}
       </div>
-      <p class="aide" role="status">{#if $updateDownloadState.phase === "connecting"}{tr(config.langue,"Connexion et contrôle du livrable GitHub…","Connecting and checking GitHub asset…")}{:else if $updateDownloadState.phase === "receiving"}{tr(config.langue,"Réception du fichier. Aucun lancement automatique.","Receiving file. No automatic execution.")}{:else if $updateDownloadState.phase === "verifying"}{tr(config.langue,"Octets reçus : contrôle SHA-256 et finalisation du fichier…","Bytes received: SHA-256 check and file finalization…")}{:else if $updateDownloadState.phase === "ready"}{tr(config.langue,"Téléchargement vérifié SHA-256. Aucune installation effectuée.","SHA-256 verified download. Nothing installed.")}{:else}{tr(config.langue,"Téléchargement interrompu ou refusé :","Download interrupted or rejected:")} {$updateDownloadState.error}{/if}</p>
-      {#if $updateDownloadState.phase === "ready"}<p class="aide">{$updateDownloadState.path}</p><button class="btn-sgdb-action" type="button" onclick={() => montrerFichier($updateDownloadState.path)}><FolderOpen size={15}/>{tr(config.langue,"Afficher le fichier", "Show file")}</button>{/if}
+      <p class="aide">{$updateDownloadState.request?.assetName}</p>
+      {#if transferPhase === "ready"}<p class="aide">{$updateDownloadState.path}</p>{/if}
+      {#if transferPhase === "error"}<p class="aide">{$updateDownloadState.error}</p>{/if}
+      </details>
+      <p class="aide" role="status">{#if $updateDownloadState.phase === "connecting"}{tr(config.langue,"Connexion…","Connecting…")}{:else if $updateDownloadState.phase === "receiving"}{tr(config.langue,"Téléchargement en cours…","Downloading…")}{:else if $updateDownloadState.phase === "verifying"}{tr(config.langue,"Vérification du fichier…","Checking the file…")}{:else if $updateDownloadState.phase === "ready"}{tr(config.langue,"Fichier vérifié. Aucune installation effectuée.","Verified download. Nothing installed.")}{:else}{tr(config.langue,"Le téléchargement a échoué.","The download failed.")}{/if}</p>
+      {#if transferPhase === "error"}<p class="aide">{tr(config.langue,"Réessaie le téléchargement.","Try downloading again.")}</p>{/if}
+      {#if $updateDownloadState.phase === "ready"}<button class="btn-sgdb-action" type="button" onclick={() => montrerFichier($updateDownloadState.path)}><FolderOpen size={15}/>{tr(config.langue,"Afficher le fichier", "Show file")}</button>
+        <p class="aide">{tr(config.langue,"Sauvegarde tes données et ferme GameDraw avant la mise à jour.","Back up your data and close GameDraw before updating.")}</p>
+      {/if}
     </div>
   {/if}
 
-  <div class="carte-reglage">
+  {#if release}
+    <div class="carte-reglage updater-release" use:motionEntrance id="gamedraw-update-download">
+      <div class="updater-heading"><CheckCircle2 size={20}/><div><strong>{release.title}</strong><p class="aide">{release.tag}{release.publishedAt ? ` · ${release.publishedAt.slice(0,10)}` : ""}</p></div></div>
+      <div class="updater-version-compare" role="group" aria-label={tr(config.langue, "Comparaison des versions", "Version comparison")}>
+        <span>v{APP_VERSION}</span><span aria-hidden="true">→</span><strong>v{release.version}</strong>
+        <span class="updater-channel">{config.updatesChannel === "beta" ? tr(config.langue,"Bêta","Beta") : "Stable"}</span>
+      </div>
+      {#if eligibleAssets.length}
+        {#if eligibleAssets.length > 1 || !selectedTarget}
+        <p class="eyebrow">{tr(config.langue, "Fichier à télécharger", "File to download")}</p>
+        <select class="gd-native-select" aria-label={tr(config.langue, "Choix installateur", "Choose installer")} bind:value={selectedAsset} disabled={!runtimeReady || downloading || confirmingDownload}>
+          <option value="">{tr(config.langue,"Sélectionner un fichier", "Select a file")}</option>
+          {#each eligibleAssets as asset}<option value={asset.name}>{asset.name} ({Math.round(asset.size/1024/1024)} Mo) · {editionAsset(asset.name)}{asset.digest ? "" : " · SHA-256 ?"}</option>{/each}
+        </select>
+        {:else}
+          <p class="aide">{editionAsset(selectedAsset)} · {Math.round(selectedTarget.size/1024/1024)} {tr(config.langue,"Mo","MB")}</p>
+        {/if}
+        <button class="btn-sgdb-action updater-check gd-glossy-primary" type="button" onclick={telecharger} disabled={!runtimeReady || downloading || loading || confirmingDownload || cacheBusy || qualificationBusy || !selectedTarget}>
+          <Download size={16}/>{downloading ? tr(config.langue, "Téléchargement…", "Downloading…") : tr(config.langue, "Télécharger dans Windows", "Download to Windows")}
+        </button>
+        {#if cached}
+          <div class="cached-update" use:motionEntrance>
+            <strong><ShieldCheck size={16}/> {tr(config.langue,"Fichier déjà téléchargé","Previously downloaded file")}</strong>
+            <p class="aide">{tr(config.langue,"Le fichier sera vérifié avant d’être affiché.","The file will be checked before being shown.")}</p>
+            <button type="button" class="btn-sgdb-action" disabled={cacheBusy || downloading || confirmingDownload || installing || confirmingInstall || checkingSignature || checkingHandoff} onclick={verifyAndRevealCached}><FolderOpen size={15}/>{cacheBusy ? tr(config.langue,"Vérification du fichier…","Checking file…") : tr(config.langue,"Vérifier et afficher dans Windows","Verify and show in Windows")}</button>
+            {#if cacheResult && cacheResult.key === cacheIdentity(cached)}<p class="aide" role="status">{cacheResult.text}</p>{/if}
+            {#if edition === "portable"}<p class="aide">{tr(config.langue,"Portable : sauvegarde tes données, quitte GameDraw puis conserve l’ancien EXE avant de le remplacer par le nouveau. Ne désinstalle rien.","Portable: back up your data, exit GameDraw, then keep the previous EXE before replacing it with the new one. Do not uninstall anything.")}</p>
+            {:else}<p class="aide">{tr(config.langue,"Édition installée : sauvegarde tes données, quitte GameDraw et utilise l’installateur correspondant à ton édition. Ne supprime pas AppData.","Installed edition: back up your data, exit GameDraw and use the installer matching your edition. Do not delete AppData.")}</p>{/if}
+          </div>
+        {/if}
+        {#if selectedAsset && !selectedTarget}<p class="aide">{tr(config.langue,"Ce fichier ne peut pas être vérifié. Le téléchargement est bloqué.","This file cannot be verified. Download is blocked.")}</p>{/if}
+
+      {:else}
+        <p class="aide"><AlertTriangle size={15}/>{tr(config.langue, "Aucun fichier compatible. Vérifie ton édition dans les options avancées ou consulte GitHub.", "No compatible file. Check your edition in advanced options or visit GitHub.")}</p>
+      {/if}
+      <details class="updater-disclosure release-details"><summary>{tr(config.langue,"Nouveautés et lien GitHub","What’s new and GitHub link")}</summary>
+      {#if release.notes}<div class="updater-notes">{release.notes}</div>{/if}
+      <button type="button" class="btn-sgdb-action" onclick={() => { void openUrl(release!.htmlUrl); }}><ExternalLink size={15}/>{tr(config.langue, "Voir sur GitHub", "View on GitHub")}</button>
+      </details>
+    </div>
+  {/if}
+  {#if config.updatesLastDownloadedPath && config.updatesLastDownloadedExe === exe && exe && transferPhase !== "ready" && !cached}
+    <div class="carte-reglage updater-last">
+      <strong>{tr(config.langue,"Dernier téléchargement","Last download")}</strong>
+      <button type="button" class="btn-sgdb-action" onclick={() => montrerFichier(config.updatesLastDownloadedPath)}><FolderOpen size={15}/>{tr(config.langue,"Afficher dans l’Explorateur", "Show in Explorer")}</button>
+    </div>
+  {/if}
+  <details class="carte-reglage updater-advanced updater-disclosure">
+    <summary>{tr(config.langue,"Options avancées","Advanced options")}</summary>
+    <div class="updater-detail-body">
+    <p class="eyebrow">{tr(config.langue, "Canal de diffusion", "Release channel")}</p>
+    <div class="updater-inline">
+      <button class="btn-sgdb-action" aria-pressed={config.updatesChannel === "stable"} disabled={cacheBusy || loading || downloading || confirmingDownload || installing || confirmingInstall || checkingSignature || checkingHandoff} class:updater-active={config.updatesChannel === "stable"} onclick={() => choisirCanal("stable")}>Stable</button>
+      <button class="btn-sgdb-action" aria-pressed={config.updatesChannel === "beta"} disabled={cacheBusy || loading || downloading || confirmingDownload || installing || confirmingInstall || checkingSignature || checkingHandoff} class:updater-active={config.updatesChannel === "beta"} onclick={() => choisirCanal("beta")}><GitBranch size={14}/> {tr(config.langue,"Bêta","Beta")}</button>
+    </div>
+    <p class="aide">{tr(config.langue, "Stable exclut les préversions ; Bêta inclut les préversions GitHub. Changer de canal révoque l’accord de téléchargement automatique. Le téléchargement exige ton accord.", "Stable excludes prereleases; Beta also includes GitHub prereleases. Changing channels revokes automatic download consent. Downloads require your approval.")}</p>
     <p class="eyebrow">{tr(config.langue,"Édition de cet exécutable", "Edition of this executable")}</p>
     <div class="updater-inline edition-choices" role="group" aria-label={tr(config.langue,"Édition Windows", "Windows edition")}>
       {#each editionOptions as option}
@@ -366,12 +445,6 @@
     {#if runtimeReady && detected === "development"}<p class="aide">{tr(config.langue,"Mode Dev ou détection indisponible : téléchargement manuel uniquement.","Dev mode or unavailable detection: manual download only.")}</p>{/if}
     <p class="aide">{tr(config.langue,"Le type natif MSI/NSIS est prioritaire. Pour un EXE non identifié, sélectionne l’édition manuellement. L’accord de téléchargement automatique est lié au chemin de l’EXE et au type d’édition.","Native MSI/NSIS detection takes priority. For an unidentified EXE, select the edition manually. Automatic download consent is tied to the EXE path and edition.")}</p>
     <div class="ligne-toggle">
-      <span>{tr(config.langue, "Vérifier automatiquement au démarrage", "Automatically check on startup")}</span>
-      <button type="button" class="toggle gd-switch" role="switch" aria-checked={config.updatesAutoCheck} class:actif={config.updatesAutoCheck} aria-label={tr(config.langue, "Vérification automatique", "Automatic checking")} onclick={() => onConfigChange({ ...config, updatesAutoCheck: !config.updatesAutoCheck, updatesConsentAnswered: true })}>
-        <span class="pastille"></span>
-      </button>
-    </div>
-    <div class="ligne-toggle">
       <span>{tr(config.langue, "Télécharger automatiquement les nouvelles versions (sans installation)", "Download new releases automatically (no installation)")}</span>
       <button type="button" class="toggle gd-switch" role="switch" aria-checked={automatic} class:actif={automatic} aria-label={tr(config.langue,"Téléchargement automatique","Automatic download")} disabled={!runtimeReady || !exe || edition === "unknown" || (!automatic && downloading) || confirmingDownload}
         onclick={() => onConfigChange({ ...config, updatesAutoDownload: !automatic, updatesEdition: edition, updatesEditionExe: exe })}>
@@ -381,12 +454,14 @@
     <p class="aide">{tr(config.langue,
       "Désactivé par défaut. L’accord est lié à cet EXE ; la vérification au démarrage doit aussi être activée pour déclencher un téléchargement automatique. Ne lance jamais le fichier. Désactiver l’accord empêche les futurs transferts, sans annuler un transfert déjà lancé.",
       "Off by default. Consent applies to this EXE; startup checking must also be enabled to trigger automatic downloads. Never executes the file. Revoking approval prevents future transfers without cancelling one already started.")}</p>
+    </div>
+  </details>
+  <details class="carte-reglage updater-technical updater-disclosure">
+    <summary>{tr(config.langue,"Informations techniques et diagnostic","Technical information and diagnostics")}</summary>
+    <div class="updater-detail-body">
+      <p class="aide">{APP_BUILD} · {OFFICIAL_REPO}</p>
     {#if config.updatesLastDownloadedPath && config.updatesLastDownloadedExe === exe && exe}
-      <p class="updater-status" role="status"><FolderOpen size={15}/>
-        {tr(config.langue,"Dernier téléchargement (le fichier peut avoir été déplacé ou supprimé) :","Last downloaded (file may have been moved or deleted):")}
-        <strong>{config.updatesLastDownloadedPath}</strong>
-      </p>
-      <button type="button" class="btn-sgdb-action" onclick={() => montrerFichier(config.updatesLastDownloadedPath)}><FolderOpen size={15}/>{tr(config.langue,"Afficher dans l’Explorateur", "Show in Explorer")}</button>
+      <p class="aide">{config.updatesLastDownloadedPath}</p>
       {#if signedAvailable && signatureCached}
         <button type="button" class="btn-sgdb-action" disabled={cacheBusy || checkingSignature || downloading} onclick={verifierSignature}><ShieldCheck size={15}/>{checkingSignature ? tr(config.langue,"Vérification…","Verifying…") : tr(config.langue,"Vérifier la signature éditeur","Verify publisher signature")}</button>
         {#if signatureStatus && signatureKey === cacheIdentity(signatureCached)}<p class="aide" role="status">{signatureStatus}</p>{/if}
@@ -436,72 +511,18 @@
     {/if}
     {#if observationError}<p class="aide" role="status">{tr(config.langue,"Journal de mise à jour indisponible","Update journal unavailable")} : {observationError}</p>{/if}
     {#if observation || observationError}<button type="button" class="btn-sgdb-action" disabled={observationBusy || cacheBusy || installing} onclick={refreshObservation}><ShieldCheck size={15}/>{tr(config.langue,"Revérifier le dernier transfert","Recheck last handoff")}</button>{/if}
-    <p class="eyebrow">{tr(config.langue, "Actions distinctes", "Separate actions")}</p>
-    <div class="updater-stages">
-      <span>1 · {tr(config.langue,"Détecter","Detect")}</span>
-      <span>2 · {tr(config.langue,"Télécharger avec accord","Download with approval")}</span>
-      <span>3 · {tr(config.langue,"Installer manuellement","Install manually")}</span>
-    </div>
-    <p class="aide">{tr(config.langue,
-      "Le téléchargement vers Windows est indépendant de l'installation. L'installation sans intervention sera activable uniquement après signature et vérification cryptographique des mises à jour Tauri. Aucun exécutable téléchargé n'est exécuté automatiquement.",
-      "Windows downloads are separate from installation. Unattended installation will require cryptographically signed Tauri updates. Downloaded executables are never run automatically.")}</p>
-    <p class="eyebrow">{tr(config.langue, "Canal de diffusion", "Release channel")}</p>
-    <div class="updater-inline">
-      <button class="btn-sgdb-action" aria-pressed={config.updatesChannel === "stable"} disabled={cacheBusy || loading || downloading || confirmingDownload || installing || confirmingInstall || checkingSignature || checkingHandoff} class:updater-active={config.updatesChannel === "stable"} onclick={() => choisirCanal("stable")}>Stable</button>
-      <button class="btn-sgdb-action" aria-pressed={config.updatesChannel === "beta"} disabled={cacheBusy || loading || downloading || confirmingDownload || installing || confirmingInstall || checkingSignature || checkingHandoff} class:updater-active={config.updatesChannel === "beta"} onclick={() => choisirCanal("beta")}><GitBranch size={14}/> Bêta</button>
-    </div>
-    <p class="aide">{tr(config.langue, "Stable exclut les préversions ; Bêta inclut les préversions GitHub. Changer de canal révoque l’accord de téléchargement automatique. Le téléchargement exige ton accord.", "Stable excludes prereleases; Beta also includes GitHub prereleases. Changing channels revokes automatic download consent. Downloads require your approval.")}</p>
-    <button type="button" class="btn-sgdb-action updater-check gd-glossy-primary" onclick={verifier} disabled={cacheBusy || loading || downloading || confirmingDownload}>
-      <RefreshCw size={16} class={loading ? "updater-spin" : ""}/>{loading ? tr(config.langue, "Recherche…", "Checking…") : tr(config.langue, "Rechercher une mise à jour", "Check for updates")}
-    </button>
     <button type="button" class="btn-sgdb-action updater-preview" onclick={() => (previewNotification = true)}>
       <CheckCircle2 size={16}/>{tr(config.langue, "Tester la notification animée", "Preview animated update notification")}
     </button>
     <p class="aide">{tr(config.langue,"Aperçu local, sans requête GitHub ni installation.","Local preview; no GitHub request or installation.")}</p>
-    {#if status}<p class="updater-status" role="status">{status}</p>{/if}
-  </div>
-
-  {#if release}
-    <div class="carte-reglage updater-release" use:motionEntrance id="gamedraw-update-download">
-      <div class="updater-heading"><CheckCircle2 size={20}/><div><strong>{release.title}</strong><p class="aide">{release.tag}{release.publishedAt ? ` · ${release.publishedAt.slice(0,10)}` : ""}</p></div></div>
-      <div class="updater-version-compare" role="group" aria-label={tr(config.langue, "Comparaison des versions", "Version comparison")}>
-        <span>v{APP_VERSION}</span><span aria-hidden="true">→</span><strong>v{release.version}</strong>
-        <span class="updater-channel">{config.updatesChannel === "beta" ? "Bêta" : "Stable"}</span>
-      </div>
-      {#if release.notes}<div class="updater-notes">{release.notes}</div>{/if}
-      <button type="button" class="btn-sgdb-action" onclick={() => { void openUrl(release!.htmlUrl); }}><ExternalLink size={15}/>{tr(config.langue, "Voir sur GitHub", "View on GitHub")}</button>
-      {#if eligibleAssets.length}
-        <p class="eyebrow">{tr(config.langue, "Fichiers Windows disponibles", "Available Windows files")}</p>
-        <select class="gd-native-select" aria-label={tr(config.langue, "Choix installateur", "Choose installer")} bind:value={selectedAsset} disabled={!runtimeReady || downloading || confirmingDownload}>
-          <option value="">{tr(config.langue,"Sélectionner un fichier", "Select a file")}</option>
-          {#each eligibleAssets as asset}<option value={asset.name}>{asset.name} ({Math.round(asset.size/1024/1024)} Mo) · {editionAsset(asset.name)}{asset.digest ? "" : " · SHA-256 ?"}</option>{/each}
-        </select>
-        <button class="btn-sgdb-action updater-check gd-glossy-primary" type="button" onclick={telecharger} disabled={!runtimeReady || downloading || loading || confirmingDownload || cacheBusy || !selectedTarget}>
-          <Download size={16}/>{downloading ? tr(config.langue, "Téléchargement…", "Downloading…") : tr(config.langue, "Télécharger dans Windows", "Download to Windows")}
-        </button>
-        {#if cached}
-          <div class="cached-update" use:motionEntrance>
-            <strong><ShieldCheck size={16}/> {tr(config.langue,"Fichier déjà téléchargé","Previously downloaded file")}</strong>
-            <p class="aide">{tr(config.langue,"Vérifie à nouveau le fichier contre l’empreinte de cette release avant de l’afficher. Aucun lancement automatique.","Recheck the file against this release digest before showing it. No automatic execution.")}</p>
-            <button type="button" class="btn-sgdb-action" disabled={cacheBusy || downloading || confirmingDownload || installing || confirmingInstall || checkingSignature || checkingHandoff} onclick={verifyAndRevealCached}><FolderOpen size={15}/>{cacheBusy ? tr(config.langue,"Vérification du fichier…","Checking file…") : tr(config.langue,"Vérifier et afficher dans Windows","Verify and show in Windows")}</button>
-            {#if cacheResult && cacheResult.key === cacheIdentity(cached)}<p class="aide" role="status">{cacheResult.text}</p>{/if}
-            {#if edition === "portable"}<p class="aide">{tr(config.langue,"Portable : sauvegarde tes données, quitte GameDraw puis conserve l’ancien EXE avant de le remplacer par le nouveau. Ne désinstalle rien.","Portable: back up your data, exit GameDraw, then keep the previous EXE before replacing it with the new one. Do not uninstall anything.")}</p>
-            {:else}<p class="aide">{tr(config.langue,"Édition installée : sauvegarde tes données, quitte GameDraw et utilise l’installateur correspondant à ton édition. Ne supprime pas AppData.","Installed edition: back up your data, exit GameDraw and use the installer matching your edition. Do not delete AppData.")}</p>{/if}
-          </div>
-        {/if}
-        {#if selectedAsset && !selectedTarget}<p class="aide">{tr(config.langue,"Livrable ambigu, taille ou empreinte GitHub invalide : téléchargement intégré bloqué.","Ambiguous asset, invalid size or GitHub digest: integrated download blocked.")}</p>{/if}
-
-      {:else}
-        <p class="aide"><AlertTriangle size={15}/>{tr(config.langue, "Aucun fichier ne correspond à cette édition. Vérifie le choix ou ouvre la release GitHub ; le téléchargement automatique ne bascule jamais vers une autre édition.", "No file matches this edition. Choose another edition or open the GitHub release. Automatic download never switches edition.")}</p>
-      {/if}
-    </div>
-  {/if}
   <div class="carte-reglage updater-security">
     <p class="eyebrow"><ShieldCheck size={16}/> {tr(config.langue,"Sécurité de l'installation", "Installation security")}</p>
     <p class="aide">{tr(config.langue,
-      "Transition 1.0.8 : téléchargement avec vérification SHA-256 GitHub, pour les éditions portable, NSIS et MSI. L’installation automatique signée et le remplacement atomique du portable restent à valider séparément. SHA-256 ne remplace pas une signature éditeur.",
-      "1.0.8: GitHub SHA-256 verified downloads for portable, NSIS and MSI. Signed auto-install and atomic portable replacement require separate validation. SHA-256 is not a publisher signature.")}</p>
+      "Téléchargement avec vérification SHA-256 GitHub, pour les éditions portable, NSIS et MSI. L’installation automatique signée et le remplacement atomique du portable restent à valider séparément. SHA-256 ne remplace pas une signature éditeur.",
+      "GitHub SHA-256 verified downloads for portable, NSIS and MSI. Signed auto-install and atomic portable replacement require separate validation. SHA-256 is not a publisher signature.")}</p>
   </div>
+    </div>
+  </details>
 </div>
 
 {#if previewNotification}
@@ -535,8 +556,6 @@
   .updater-security { border-color:color-mix(in srgb,var(--warning) 40%,var(--border)); }
   @media(max-width:540px){ .updater-inline { align-items:stretch; } .btn-sgdb-action { width:auto; } }
   .updater-hero { background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 12%, transparent), transparent 75%); }
-  .updater-stages { display:flex; gap:8px; flex-wrap:wrap; margin:10px 0; }
-  .updater-stages span { border:1px solid var(--border); border-radius:9px; padding:8px 10px; background:var(--card); font-size:.77rem; color:var(--text); }
   .updater-heading { display:flex; gap:12px; align-items:center; min-width:0; }
   .updater-heading > div { min-width:0; overflow-wrap:anywhere; }
   .updater-heading :global(svg) { flex:none; }
@@ -563,16 +582,15 @@
   .transfer-percent { font:800 1.3rem var(--font-display); font-variant-numeric:tabular-nums; color:var(--text); flex:none; }
   .transfer-bytes { font-variant-numeric:tabular-nums; text-align:right; }
   .transfer-steps { display:flex; flex-wrap:wrap; gap:6px; }
-  .transfer-steps span { color:var(--muted); border:1px solid var(--border); border-radius:8px; padding:6px 9px; font-size:.75rem; }
+  .transfer-steps > span { color:var(--muted); border:1px solid var(--border); border-radius:8px; padding:6px 9px; font-size:.75rem; }
   .transfer-steps .step-current { color:var(--text); border-color:var(--accent); background:color-mix(in srgb,var(--accent) 11%,var(--card)); }
   .updater-progress { width:100%; height:10px; overflow:hidden; border-radius:999px; border:1px solid var(--studio-outline,var(--muted)); background:var(--input); margin:10px 0 5px; }
   .updater-progress > span { display:block; height:100%; background:var(--studio-ink,var(--accent)); box-shadow:inset 0 1px color-mix(in srgb,var(--text) 15%,transparent); border-radius:999px; width:100%; transform-origin:left center; transition:transform 180ms var(--ui-ease); }
   @media(prefers-reduced-motion:reduce) { .updater-progress > span { transition:none; } .updater-spin { animation:none !important; } }
   .update-emblem { width:48px; height:48px; display:grid; place-items:center; position:relative; flex:none; color:var(--studio-ink,var(--accent)); border-radius:14px; border:1px solid var(--border); background:linear-gradient(145deg,color-mix(in srgb,var(--accent) 15%,var(--card)),var(--card)); box-shadow:inset 0 1px color-mix(in srgb,var(--text) 13%,transparent); }
-  .update-emblem > svg:first-child { position:absolute; inset:0; width:100%; height:100%; opacity:.65; pointer-events:none; }
   .transfer-steps .step-complete { border-color:var(--border); color:var(--text); box-shadow:inset 0 -2px var(--accent); }
   .transfer-steps .step-current { font-weight:700; }
-  @media(forced-colors:active) { .update-emblem,.transfer-steps span { border-color:CanvasText; } .transfer-steps .step-current { outline:2px solid Highlight; } .transfer-steps .step-complete { text-decoration:underline; } .updater-progress { forced-color-adjust:none; background:Canvas; border-color:CanvasText; } .updater-progress > span { background:Highlight; transition:none; box-shadow:none; } .updater-spin { animation:none !important; } }
+  @media(forced-colors:active) { .update-emblem,.transfer-steps > span { border-color:CanvasText; } .transfer-steps .step-current { outline:2px solid Highlight; } .transfer-steps .step-complete { text-decoration:underline; } .updater-progress { forced-color-adjust:none; background:Canvas; border-color:CanvasText; } .updater-progress > span { background:Highlight; transition:none; box-shadow:none; } .updater-spin { animation:none !important; } }
   .updater-spin { animation: spin-up 1.5s linear infinite; }
   @keyframes spin-up {to{transform:rotate(360deg)}}
 
@@ -590,15 +608,65 @@
   .transfer-icon,.update-emblem { color:var(--studio-ink,var(--text)); background:linear-gradient(145deg,var(--studio-top,var(--card)),var(--studio-bottom,var(--card))); border-color:var(--studio-outline,var(--border)); }
   .transfer-icon.transfer-error { color:var(--studio-danger-ink,var(--text)); }
   .transfer-steps { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); }
-  .transfer-steps span { background:var(--input); color:var(--studio-muted,var(--muted)); overflow-wrap:anywhere; min-width:0; }
+  .transfer-steps > span { background:var(--input); color:var(--studio-muted,var(--muted)); overflow-wrap:anywhere; min-width:0; }
   .transfer-steps .step-current { background:var(--card); color:var(--studio-text,var(--text)); border:2px solid var(--studio-outline,var(--accent)); padding:5px 8px; }
   .transfer-steps .step-complete { color:var(--studio-text,var(--text)); box-shadow:inset 0 -2px var(--studio-outline,var(--accent)); }
   .updater-progress { height:12px; box-shadow:inset 0 2px 4px var(--studio-shadow,transparent); }
   .updater-progress > span { background:linear-gradient(180deg,var(--studio-ink,var(--accent)),var(--studio-outline,var(--accent))); }
-  .update-emblem > svg:first-child { transition:transform 240ms var(--ui-ease); }
-  @media (hover:hover) and (pointer:fine) and (prefers-reduced-motion:no-preference) { .updater-heading:hover .update-emblem > svg:first-child { transform:rotate(12deg); } }
   @media (max-width:480px) { .transfer-steps { grid-template-columns:minmax(0,1fr); } .transfer-top { flex-wrap:wrap; } }
-  @media (prefers-reduced-motion:reduce),(forced-colors:active) { .gd-updater .update-emblem > svg:first-child { transform:none; transition:none; } .gd-updater .btn-sgdb-action { transition:none; } }
-  @media (forced-colors:active) { .carte-reglage,.cached-update,.updater-status,.updater-notes,.gd-updater select,.btn-sgdb-action:not(.gd-glossy-primary),.transfer-icon,.update-emblem,.transfer-steps span,.updater-version-compare span:first-child,.updater-version-compare strong { background:Canvas; color:CanvasText; border-color:CanvasText; box-shadow:none; } .gd-updater .btn-sgdb-action:disabled { color:GrayText; border-color:GrayText; } .gd-updater .updater-active { outline:2px solid Highlight; } .transfer-steps .step-current { border-color:Highlight; } .updater-progress { box-shadow:none; } .updater-progress > span { background:Highlight; } .gd-updater button:focus-visible,.gd-updater select:focus-visible { outline-color:Highlight; } }
+  @media (prefers-reduced-motion:reduce),(forced-colors:active) { .gd-updater .btn-sgdb-action { transition:none; } }
+  @media (forced-colors:active) { .carte-reglage,.cached-update,.updater-status,.updater-notes,.gd-updater select,.btn-sgdb-action:not(.gd-glossy-primary),.transfer-icon,.update-emblem,.transfer-steps > span,.updater-version-compare span:first-child,.updater-version-compare strong { background:Canvas; color:CanvasText; border-color:CanvasText; box-shadow:none; } .gd-updater .btn-sgdb-action:disabled { color:GrayText; border-color:GrayText; } .gd-updater .updater-active { outline:2px solid Highlight; } .transfer-steps .step-current { border-color:Highlight; } .updater-progress { box-shadow:none; } .updater-progress > span { background:Highlight; } .gd-updater button:focus-visible,.gd-updater select:focus-visible { outline-color:Highlight; } }
 
+  /* A10 — static notification materials, independent from surrounding view. */
+  @media (forced-colors:none) {
+    .gd-updater .carte-reglage {
+      background:var(--gd-material-panel,linear-gradient(145deg,var(--studio-top,var(--card)),var(--studio-bottom,var(--card))));
+      box-shadow:var(--gd-material-depth,inset 0 1px color-mix(in srgb,var(--text) 10%,transparent),0 4px 12px var(--studio-shadow,transparent));
+    }
+  }
+  /* Q67 — single reading order at every width. */
+  /* B18 — stage cards remain tied to existing real transfer states. */
+  @media (max-width:480px) { .updater-version-compare { gap:6px; } .updater-channel { margin-left:0; } }
+  @media (max-width:380px) { .transfer-top { flex-wrap:wrap; } .transfer-title { flex-basis:calc(100% - 60px); } .transfer-percent { margin-left:auto; } .transfer-steps > span { max-width:100%; overflow-wrap:anywhere; } }
+
+  /* Q22 — actual stages, no simulated or continuous progress. */
+  .transfer-card { display:grid; gap:10px; }
+  .transfer-percent small { font:500 .72rem var(--font-display); color:var(--studio-muted,var(--muted)); }
+  .transfer-state { font-size:.95rem; }
+  .transfer-steps > span { display:grid; gap:5px; align-content:start; }
+  .transfer-steps .transfer-step-heading { display:flex; align-items:center; gap:6px; border:0; padding:0; background:none; color:inherit; font-weight:700; }
+  .transfer-steps .transfer-step-number { display:grid; place-items:center; width:17px; height:17px; border:1px solid currentColor; border-radius:50%; padding:0; font-size:.65rem; flex:none; background:none; color:inherit; }
+  .transfer-steps small { color:inherit; font-size:.72rem; }
+  .transfer-card .updater-progress { margin:0; }
+  .transfer-card .transfer-bytes { margin:0; }
+  @media(forced-colors:none) {
+    .transfer-ready .transfer-icon,.transfer-ready .transfer-state,.transfer-steps .step-complete { color:var(--studio-success-ink,var(--success)); }
+    .transfer-failed .transfer-state,.transfer-steps .step-failed { color:var(--studio-danger-ink,var(--text)); }
+    .transfer-steps .step-failed { border-color:currentColor; }
+    .transfer-ready .updater-progress > span { background:var(--studio-success-ink,var(--success)); }
+    .transfer-failed .updater-progress > span { background:var(--studio-danger-ink,var(--text)); }
+  }
+  @media(forced-colors:active) { .transfer-steps .step-failed { outline:2px solid CanvasText; } .transfer-steps .transfer-step-heading { background:none; } }
+  /* Q67 — progressive disclosure, native keyboard behavior, no added animation. */
+  .gd-updater { gap:12px; width:100%; max-width:none; align-self:stretch; }
+  .updater-disclosure { min-width:0; }
+  .updater-disclosure.carte-reglage { display:block; }
+  .updater-disclosure > summary { cursor:pointer; font:600 .85rem var(--font-display); color:var(--studio-text,var(--text)); padding:6px 0; overflow-wrap:anywhere; }
+  .updater-disclosure > summary:focus-visible { outline:2px solid var(--studio-outline,var(--accent)); outline-offset:3px; border-radius:4px; }
+  .updater-disclosure[open] > summary { margin-bottom:10px; }
+  .updater-detail-body { display:flex; flex-direction:column; gap:12px; min-width:0; }
+  .release-details[open],.transfer-details[open] { display:grid; gap:8px; }
+  .updater-hero .ligne-toggle { border-top:1px solid var(--border); padding-top:12px; }
+  .updater-hero .updater-check,.updater-release .updater-check { align-self:flex-start; }
+  @media(max-width:540px) { .updater-hero .updater-check,.updater-release .updater-check { align-self:stretch; } }
+  @media(forced-colors:active) { .updater-disclosure > summary { color:CanvasText; } .updater-disclosure > summary:focus-visible { outline-color:Highlight; } }
+  /* Q69 — align the cards with the parent settings hero, not viewport width. */
+  .gd-updater { container-type:inline-size; }
+  @container (min-width:700px) {
+    .updater-hero { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; }
+    .updater-hero .updater-check { align-self:center; justify-self:end; }
+    .updater-hero > :not(.updater-heading):not(.updater-check) { grid-column:1/-1; }
+  }
+  .updater-disclosure.carte-reglage { padding-block:14px; }
+  .updater-disclosure > summary { min-height:24px; }
 </style>

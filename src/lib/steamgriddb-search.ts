@@ -39,3 +39,20 @@ export function isDirectImageUrl(value: string): boolean {
       !(url.hostname === "www.steamgriddb.com" || url.hostname === "steamgriddb.com");
   } catch { return false; }
 }
+
+/** Identifiant public strict : jamais un lien arbitraire ni un ID de jeu. */
+export function steamGridArtworkId(value: unknown): string | undefined {
+  const id = typeof value === "number" && Number.isSafeInteger(value) ? String(value) : value;
+  return typeof id === "string" && /^[1-9][0-9]{0,15}$/.test(id) ? id : undefined;
+}
+
+/** Conserve l'ID de la page choisie, non celui de l'URL CDN résolue. */
+export function steamGridArtworkIdFromPage(value: string): string | undefined {
+  if (!isPublicSteamGridPage(value)) return undefined;
+  return steamGridArtworkId(new URL(value.trim()).pathname.slice(6));
+}
+
+export function steamGridArtworkLink(value: unknown): string | null {
+  const id = steamGridArtworkId(value);
+  return id ? `https://www.steamgriddb.com/grid/${id}` : null;
+}

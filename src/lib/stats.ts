@@ -1,3 +1,4 @@
+import { completionPercent } from "./completion-progress.mjs";
 import type { GameLibrary, Historique } from "./types";
 
 export interface StatsPlateforme {
@@ -15,27 +16,34 @@ export interface StatsPlateforme {
  * (déjà filtré ici par platformId). */
 export function calculerStats(library: GameLibrary | null, historique: Historique, platformId: string): StatsPlateforme {
   const totalJeux = library?.jeux.length ?? 0;
-  const jeuxNotes = library ? library.jeux.filter((j) => j.note > 0).length : 0;
-  const dejaFaits = library ? library.jeux.filter((j) => j.dejaFait).length : 0;
-  const entrees = historique.entrees.filter((e) => e.platformId === platformId);
-  const minutesCumulees = entrees.reduce((somme, e) => somme + (e.goalMinutes ?? 0), 0);
+  let jeuxNotes = 0, dejaFaits = 0, nombreTirages = 0, minutesCumulees = 0;
+  for (const jeu of library?.jeux ?? []) {
+    if (jeu.note > 0) jeuxNotes++;
+    if (jeu.dejaFait) dejaFaits++;
+  }
+  for (const entree of historique.entrees) {
+    if (entree.platformId !== platformId) continue;
+    nombreTirages++;
+    minutesCumulees += entree.goalMinutes ?? 0;
+  }
 
   return {
     totalJeux,
     jeuxNotes,
-    tauxNotationPct: totalJeux > 0 ? Math.round((jeuxNotes / totalJeux) * 100) : 0,
+    tauxNotationPct: completionPercent(jeuxNotes, totalJeux),
     dejaFaits,
-    dejaFaitsPct: totalJeux > 0 ? Math.round((dejaFaits / totalJeux) * 100) : 0,
-    nombreTirages: entrees.length,
+    dejaFaitsPct: completionPercent(dejaFaits, totalJeux),
+    nombreTirages,
     minutesCumulees,
   };
 }
 
 /** Formate un nombre de minutes en texte court (ex. "1h30", "45 min"). */
 export function formaterMinutes(minutes: number): string {
-  if (minutes <= 0) return "0 min";
-  const h = Math.floor(minutes / 60);
-  const m = Math.round(minutes % 60);
+  if (!Number.isFinite(minutes) || minutes <= 0) return "0 min";
+  const rounded = Math.round(minutes);
+  const h = Math.floor(rounded / 60);
+  const m = rounded % 60;
   if (h === 0) return `${m} min`;
   return m === 0 ? `${h}h` : `${h}h${String(m).padStart(2, "0")}`;
 }
@@ -87,15 +95,17 @@ function cleJour(d: Date): string {
  * fixes : quelqu'un qui tire 2 fois par jour et quelqu'un qui tire 20 fois
  * doivent tous deux voir un dégradé lisible.
  */
-export function construireHeatmap(historique: Historique, jours = 182): JourHeatmap[] {
+export function construireHeatmap(historique: Historique, jours = 182, reference = new Date()): JourHeatmap[] {
   const comptes = new Map<string, number>();
   for (const e of historique.entrees) {
-    const k = cleJour(new Date(e.drawnAt));
+    const d = new Date(e.drawnAt);
+    if (!Number.isFinite(d.getTime())) continue;
+    const k = cleJour(d);
     comptes.set(k, (comptes.get(k) ?? 0) + 1);
   }
 
   const resultat: JourHeatmap[] = [];
-  const aujourdhui = new Date();
+  const aujourdhui = new Date(reference);
   aujourdhui.setHours(12, 0, 0, 0); // midi : évite les décalages aux changements d'heure
 
   for (let i = jours - 1; i >= 0; i--) {
@@ -143,11 +153,22 @@ export function construireTimeline(
   library: GameLibrary | null,
   limite = 25
 ): EntreeTimeline[] {
-  const parId = new Map((library?.jeux ?? []).map((j) => [j.id, j]));
-  return [...historique.entrees]
-    .reverse()
-    .slice(0, limite)
-    .map((e) => {
+  // Same semantics as reverse().slice(0, limite), including zero/negative limits.
+  const length = historique.entrees.length;
+  const end = Math.trunc(limite) || 0;
+  const count = end < 0 ? Math.max(0, length + end) : Math.min(length, end);
+  if (!count) return [];
+  const recent = historique.entrees.slice(length - count).reverse();
+  const wanted = new Set(recent.map(e => e.gameId));
+  const jeux = library?.jeux ?? [];
+  const parId = new Map<string, GameLibrary["jeux"][number]>();
+  // Match the old Map's last-record-wins semantics, but retain only visible IDs.
+  for (let i = jeux.length - 1; i >= 0 && wanted.size > 0; i--) {
+    const jeu = jeux[i];
+    const id = jeu.id;
+    if (wanted.delete(id)) parId.set(id, jeu);
+  }
+  return recent.map((e) => {
       const jeu = parId.get(e.gameId);
       return {
         nom: e.nom,

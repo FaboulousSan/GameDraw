@@ -8,6 +8,9 @@ export function createSettingsSaveTracker<T>(persist: (value: T) => void | Promi
       if (disposed) return;
       const current = ++revision;
       report("saving");
+      // A synchronous observer can dispose this view or submit a newer value.
+      // Never enqueue the superseded snapshot after that newer write.
+      if (disposed || current !== revision) return;
       try {
         await persist(value);
         if (!disposed && current === revision) report("saved");

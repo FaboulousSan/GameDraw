@@ -166,6 +166,7 @@ export const api = {
 
   /** Recherche de jaquette via SteamGridDB (clé requise) — en complément du
    * lien "fenêtre intégrée" (sans clé) proposé dans la Fiche du jeu. */
+  igdbSearch: (clientId: string, accessToken: string, query: string) => invoke<RawgGame[]>("igdb_search", { clientId, accessToken, query }),
   steamgriddbSearch: (apiKey: string, query: string) => invoke<RawgGame[]>("steamgriddb_search", { apiKey, query }),
 
   /** HF5 — SteamGridDB : recherche de jeux puis galerie paginée, sans WebView tierce. */
@@ -176,7 +177,8 @@ export const api = {
 
   /** Change l'icône de la fenêtre en cours d'exécution (barre des tâches/
    * barre de titre) — PAS l'icône du .exe/raccourci, figée à la compilation. */
-  definirIconeFenetre: (variante: string) => invoke<void>("definir_icone_fenetre", { variante }),
+  definirIconeFenetre: (variante: string, festiveWindow = false, festiveTray = false) => invoke<void>("definir_icone_fenetre", { variante, festiveWindow, festiveTray }),
+  syncChristmasDesktop: (enabled: boolean, festive: boolean, dark: boolean) => invoke<string>("sync_christmas_desktop", { enabled, festive, dark }),
 };
 
 export interface RawgGame {

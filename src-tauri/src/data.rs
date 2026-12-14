@@ -33,10 +33,25 @@ pub struct AppConfig {
     pub reveal_effect: String,
     #[serde(rename = "animationDurationMs", default = "defaut_animation_duration_ms")]
     pub animation_duration_ms: u32,
+    #[serde(rename = "drawManualStop", default)]
+    pub draw_manual_stop: bool,
+    #[serde(rename = "drawDefaultManualStop", default)]
+    pub draw_default_manual_stop: bool,
     // Ajouté en v20 : durée de l'effet de RÉVÉLATION, séparée de celle du
     // tirage (animation_duration_ms, qui ne couvrait que le tirage lui-même).
     #[serde(rename = "revealDurationMs", default = "defaut_reveal_duration_ms")]
     pub reveal_duration_ms: u32,
+    #[serde(rename = "fxPerformanceProfile", default, skip_serializing_if = "Option::is_none")]
+    pub fx_performance_profile: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub material: Option<String>,
+    // Optional, tolerant transport: JS allowlists recognized zones and presets.
+    #[serde(rename = "materialOverrides", default, skip_serializing_if = "Option::is_none")]
+    pub material_overrides: Option<serde_json::Value>,
+    #[serde(rename = "materialFinish", default, skip_serializing_if = "Option::is_none")]
+    pub material_finish: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub christmas: Option<serde_json::Value>,
     #[serde(rename = "eviterRepetitions", default = "defaut_true")]
     pub eviter_repetitions: bool,
     #[serde(rename = "avertirAvantNouveauTirage", default = "defaut_true")]
@@ -65,7 +80,7 @@ pub struct AppConfig {
     pub nombre_historique: u32,
     #[serde(default = "defaut_densite")]
     pub densite: String,
-    #[serde(rename = "afficherSelecteurTheme", default = "defaut_true")]
+    #[serde(rename = "afficherSelecteurTheme", default)]
     pub afficher_selecteur_theme: bool,
     // Ajouté en v20 (Options > Apparence) : anime ou non la pastille de
     // statut clignotante du Backlog.
@@ -184,10 +199,12 @@ pub struct SourcesCoverActives {
     pub steam: bool,
     #[serde(default = "defaut_true")]
     pub steamgriddb: bool,
+    #[serde(default = "defaut_true")]
+    pub igdb: bool,
 }
 
 fn defaut_sources_cover() -> SourcesCoverActives {
-    SourcesCoverActives { rawg: true, steam: true, steamgriddb: true }
+    SourcesCoverActives { rawg: true, steam: true, steamgriddb: true, igdb: true }
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -303,7 +320,14 @@ impl Default for AppConfig {
             animation_style: defaut_animation_style(),
             reveal_effect: defaut_reveal_effect(),
             animation_duration_ms: defaut_animation_duration_ms(),
+            draw_manual_stop: false,
+            draw_default_manual_stop: false,
             reveal_duration_ms: defaut_reveal_duration_ms(),
+            fx_performance_profile: Some("classic".into()),
+            material: Some("classic".into()),
+            material_overrides: None,
+            material_finish: None,
+            christmas: None,
             eviter_repetitions: true,
             avertir_avant_nouveau_tirage: true,
             notifier_fin_session: true,
@@ -316,7 +340,7 @@ impl Default for AppConfig {
             objectifs_disponibles: defaut_objectifs_disponibles(),
             nombre_historique: defaut_nombre_historique(),
             densite: defaut_densite(),
-            afficher_selecteur_theme: true,
+            afficher_selecteur_theme: false,
             led_animation: defaut_led_animation(),
             sons_actifs: true,
             volume_sons: defaut_volume_sons(),
@@ -385,6 +409,10 @@ pub struct Game {
     pub type_fin: String,
     #[serde(default)]
     pub cover: Option<String>,
+    #[serde(rename = "steamAppId", default, skip_serializing_if = "Option::is_none")]
+    pub steam_app_id: Option<u32>,
+    #[serde(rename = "steamGridArtworkId", default, skip_serializing_if = "Option::is_none")]
+    pub steam_grid_artwork_id: Option<String>,
     // Ajoutés en v6 : marqueurs cœur.
     #[serde(rename = "envieDeFaire", default)]
     pub envie_de_faire: bool,
@@ -555,6 +583,36 @@ pub fn write_json<T: Serialize>(path: &Path, value: &T) -> Result<(), String> {
 mod persistence_tests {
     use super::*;
     #[test]
+    fn optional_steam_association_preserves_legacy_game_and_cover() {
+        let old = serde_json::json!({"id":"stable","nom":"Anno 2205","dejaFait":false,"cover":"images/pc/stable.jpg"});
+        let legacy: Game = serde_json::from_value(old).unwrap();
+        assert_eq!(legacy.steam_app_id, None);
+        let mut game = legacy;
+        game.steam_app_id = Some(620);
+        let json = serde_json::to_value(&game).unwrap();
+        assert_eq!(json["steamAppId"], 620);
+        let loaded: Game = serde_json::from_value(json).unwrap();
+        assert_eq!(loaded.steam_app_id, Some(620));
+        assert_eq!(loaded.id, "stable");
+        assert_eq!(loaded.cover.as_deref(), Some("images/pc/stable.jpg"));
+    }
+
+    #[test]
+    fn steamgrid_artwork_association_roundtrip() {
+        let old = serde_json::json!({"id":"stable","nom":"Portal","dejaFait":false,"cover":"images/pc/stable.jpg","steamAppId":400});
+        let mut game: Game = serde_json::from_value(old).unwrap();
+        assert_eq!(game.steam_grid_artwork_id, None);
+        assert!(serde_json::to_value(&game).unwrap().get("steamGridArtworkId").is_none());
+        game.steam_grid_artwork_id = Some("336984".into());
+        let json = serde_json::to_value(&game).unwrap();
+        assert_eq!(json["steamGridArtworkId"], "336984");
+        let restored: Game = serde_json::from_value(json).unwrap();
+        assert_eq!(restored.steam_grid_artwork_id.as_deref(), Some("336984"));
+        assert_eq!(restored.steam_app_id, Some(400));
+        assert_eq!(restored.cover.as_deref(), Some("images/pc/stable.jpg"));
+    }
+
+    #[test]
     fn notification_channels_survive_native_config_roundtrip() {
         let mut legacy = serde_json::to_value(AppConfig::default()).unwrap();
         let obj = legacy.as_object_mut().unwrap();
@@ -574,6 +632,98 @@ mod persistence_tests {
         assert_eq!(loaded.notifier_succes_windows, Some(false));
         assert_eq!(loaded.notifier_mise_a_jour_interne, Some(false));
         assert_eq!(loaded.notifier_mise_a_jour_windows, Some(true));
+    }
+    #[test]
+    fn manual_draw_preference_survives_native_config_roundtrip() {
+        let mut legacy = serde_json::to_value(AppConfig::default()).unwrap();
+        legacy.as_object_mut().unwrap().remove("drawManualStop");
+        let mut cfg: AppConfig = serde_json::from_value(legacy).unwrap();
+        assert!(!cfg.draw_manual_stop);
+        cfg.draw_manual_stop = true;
+        let saved = serde_json::to_value(&cfg).unwrap();
+        assert_eq!(saved["drawManualStop"], serde_json::json!(true));
+        let loaded: AppConfig = serde_json::from_value(saved).unwrap();
+        assert!(loaded.draw_manual_stop);
+    }
+    #[test]
+    fn q76_launch_preferences_and_igdb_roundtrip() {
+        let mut legacy = serde_json::to_value(AppConfig::default()).unwrap();
+        legacy["drawManualStop"] = serde_json::json!(true);
+        legacy.as_object_mut().unwrap().remove("drawDefaultManualStop");
+        legacy.as_object_mut().unwrap().remove("afficherSelecteurTheme");
+        legacy["sourcesCoverActives"].as_object_mut().unwrap().remove("igdb");
+        let mut cfg: AppConfig = serde_json::from_value(legacy).unwrap();
+        assert!(cfg.draw_manual_stop);
+        assert!(!cfg.draw_default_manual_stop);
+        assert!(!cfg.afficher_selecteur_theme);
+        assert!(cfg.sources_cover_actives.igdb);
+        cfg.draw_default_manual_stop = true;
+        cfg.sources_cover_actives.igdb = false;
+        let saved: AppConfig = serde_json::from_value(serde_json::to_value(cfg).unwrap()).unwrap();
+        assert!(saved.draw_default_manual_stop);
+        assert!(!saved.sources_cover_actives.igdb);
+    }
+    #[test]
+    fn christmas_preferences_survive_native_config_roundtrip() {
+        let mut cfg = AppConfig::default();
+        assert_eq!(cfg.christmas, None);
+        let value = serde_json::json!({"mode":"on","motion":"continuous","snow":false,"snowContinuous":true,"santa":"sleigh","santaContinuous":true,"garland":true,"garlandAnimated":false,"garlandPattern":"wave","garlandPalette":"warm","garlandSpeed":"slow","garlandIntensity":"soft","tree":true,"seasonalReveal":true,"taskbarIcon":true,"trayIcon":false,"desktopIcon":true});
+        cfg.christmas = Some(value.clone());
+        let loaded: AppConfig = serde_json::from_value(serde_json::to_value(&cfg).unwrap()).unwrap();
+        assert_eq!(loaded.christmas, Some(value));
+    }
+    #[test]
+    fn fx_profile_survives_native_config_roundtrip() {
+        let mut legacy = serde_json::to_value(AppConfig::default()).unwrap();
+        legacy.as_object_mut().unwrap().remove("fxPerformanceProfile");
+        let old: AppConfig = serde_json::from_value(legacy).unwrap();
+        assert_eq!(old.fx_performance_profile, None);
+        assert_eq!(AppConfig::default().fx_performance_profile.as_deref(), Some("classic"));
+        for profile in ["classic", "eco", "balanced", "premium", "ultra"] {
+            let mut cfg = old.clone();
+            cfg.fx_performance_profile = Some(profile.into());
+            let loaded: AppConfig = serde_json::from_value(serde_json::to_value(&cfg).unwrap()).unwrap();
+            assert_eq!(loaded.fx_performance_profile.as_deref(), Some(profile));
+            assert_eq!(loaded.theme, old.theme);
+        }
+    }
+    #[test]
+    fn material_survives_native_config_roundtrip() {
+        let mut legacy = serde_json::to_value(AppConfig::default()).unwrap();
+        legacy.as_object_mut().unwrap().remove("material");
+        let old: AppConfig = serde_json::from_value(legacy).unwrap();
+        assert_eq!(old.material, None);
+        for name in ["classic", "liquid", "crystal", "satin", "titanium", "obsidian", "frosted", "soft-touch", "velvet", "pearl", "ember"] {
+            let mut cfg = old.clone();
+            cfg.material = Some(name.into());
+            let loaded: AppConfig = serde_json::from_value(serde_json::to_value(&cfg).unwrap()).unwrap();
+            assert_eq!(loaded.material.as_deref(), Some(name));
+            assert_eq!(loaded.theme, old.theme);
+        }
+    }
+    #[test]
+    fn material_overrides_roundtrip_optional_and_tolerant() {
+        let old: AppConfig = serde_json::from_value(serde_json::to_value(AppConfig::default()).unwrap()).unwrap();
+        assert!(old.material_overrides.is_none());
+        for value in [serde_json::json!({"draw":"liquid","library":"classic"}), serde_json::json!("bad")] {
+            let mut cfg = old.clone();
+            cfg.material_overrides = Some(value.clone());
+            let loaded: AppConfig = serde_json::from_value(serde_json::to_value(&cfg).unwrap()).unwrap();
+            assert_eq!(loaded.material_overrides, Some(value));
+            assert_eq!(loaded.theme, old.theme);
+        }
+    }
+    #[test]
+    fn material_finish_roundtrip_optional_and_tolerant() {
+        let old: AppConfig = serde_json::from_value(serde_json::to_value(AppConfig::default()).unwrap()).unwrap();
+        assert!(old.material_finish.is_none());
+        for value in [serde_json::json!({"gloss": 65, "depth": 50, "edge": 75, "halo": 20}), serde_json::json!("bad")] {
+            let mut cfg = old.clone();
+            cfg.material_finish = Some(value.clone());
+            let loaded: AppConfig = serde_json::from_value(serde_json::to_value(&cfg).unwrap()).unwrap();
+            assert_eq!(loaded.material_finish, Some(value));
+            assert_eq!(loaded.theme, old.theme);
+        }
     }
     #[test]
     fn synced_json_replaces_previous_without_leaving_temp() {

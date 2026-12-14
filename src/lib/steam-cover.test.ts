@@ -6,7 +6,7 @@ describe("GameDraw 1.0.7 - images Steam publiques sans cle", () => {
     const urls = steamPortraitCandidates(620);
     expect(urls[0]).toMatch(/620\/library_600x900_2x\.jpg$/);
     expect(urls[1]).toMatch(/620\/library_600x900\.jpg$/);
-    expect(urls.at(-1)).toMatch(/620\/header\.jpg$/);
+    expect(urls.at(-1)).toMatch(/620\/library_600x900\.png$/);
     urls.forEach(u => expect(new URL(u).origin).toBe("https://shared.steamstatic.com"));
   });
   it("refuse les identifiants invalides", () => {

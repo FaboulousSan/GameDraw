@@ -2,12 +2,13 @@
   import { onDestroy } from "svelte";
   import { motionEntrance } from "./ui-motion";
   import { badgeCardMotion, drawResultMotion } from "./theme-motion.mjs";
-  import { badgeProgress, formatStatsDate, openBadgeDialog } from "./stats-presentation";
+  import { badgeProgress, formatStatsDate, openBadgeDialog, badgeDateIndex, activityPeriod, filterBadges, type BadgeFilter } from "./stats-presentation";
   import { Star, RotateCw, Dices, Clock, Trophy, Lock, LayoutGrid, EyeOff, Eye, X, CalendarDays, Activity, Heart } from "@lucide/svelte";
   import type { AppConfig, Badges, GameLibrary, Historique, Platform } from "./types";
   import { calculerStats, formaterMinutes, construireHeatmap, construireTimeline } from "./stats";
-  import { calculerStatsPourBadges, badgesDebloquables, nouveauxBadges, BADGE_DEFINITIONS, COULEURS_PALIER, LABELS_PALIER, type CategorieBadge, type BadgeDefinition } from "./badges";
+  import { calculerStatsPourBadges, badgesDebloquables, nouveauxBadges, highestCollectionBadge, BADGE_DEFINITIONS, COULEURS_PALIER, LABELS_PALIER, type CategorieBadge, type BadgeDefinition } from "./badges";
   import { api, persistenceStatus } from "./api";
+  import { effectiveMaterial } from "./materials";
   import { tr, labelStatut } from "./i18n";
 
   let {
@@ -37,9 +38,20 @@
   const heatmap = $derived(construireHeatmap(historique, 182));
   const timeline = $derived(construireTimeline(historique, library, 25));
   const unlocked = $derived(new Set(badges.debloquees.map(b => b.id)));
+  const bestCollection = $derived(highestCollectionBadge(unlocked));
+  const badgeDates = $derived(badgeDateIndex(badges.debloquees));
+  const modernMaterial = $derived(effectiveMaterial(config.material, config.materialOverrides, "achievements") !== "classic");
   const hidden = $derived(new Set(config.badgesDesactives));
   const progress = $derived(badgeProgress(BADGE_DEFINITIONS, unlocked));
-  const activeDays = $derived(heatmap.filter(j => j.compte > 0).length);
+  const periods = [28, 91, 182] as const;
+  let activityDays = $state<number>(182);
+  const activity = $derived(activityPeriod(heatmap, activityDays));
+  let afficherMasques = $state(false);
+  let badgeQuery = $state("");
+  let badgeFilter = $state<BadgeFilter>("all");
+  const badgeFilters: BadgeFilter[] = ["all", "unlocked", "locked"];
+  const visibleBadges = $derived(filterBadges(BADGE_DEFINITIONS, unlocked, hidden, afficherMasques, badgeFilter, badgeQuery));
+  const hiddenCount = $derived(badgeProgress(BADGE_DEFINITIONS, hidden).count);
   let platformPending = $state<string | null>(null);
   let platformError = $state(false);
   let platformEpoch = 0;
@@ -69,7 +81,6 @@
   let erreurSucces = $state(false);
   let disposed = false;
   onDestroy(() => { disposed = true; });
-  let afficherMasques = $state(false);
   let badgeAgrandi = $state<BadgeDefinition | null>(null);
 
   const LABELS_CATEGORIE: Record<CategorieBadge, string> = {
@@ -99,7 +110,7 @@
       const nbStatutsPerso = config.statuts.filter((s) => !s.integre).length;
       const sansAntiRepetition = !config.eviterRepetitions && historique.entrees.length > 0;
       const statsBadges = calculerStatsPourBadges(historique, toutes, nbStatutsPerso, sansAntiRepetition, {
-        nbBadgesDebloques: badges.debloquees.length,
+        nbBadgesDebloques: progress.count,
         nbThemesEssayes: config.themesEssayes.length,
         aUtiliseTirageMultiple: config.aUtiliseTirageMultiple,
         aUtiliseRouletteRusse: config.aUtiliseRouletteRusse,
@@ -128,7 +139,7 @@
     return unlocked.has(id);
   }
   function dateDebloque(id: string): string | null {
-    return badges.debloquees.find((b) => b.id === id)?.dateDebloquee ?? null;
+    return badgeDates.get(id) ?? null;
   }
   function formaterDate(iso: string): string {
     return formatStatsDate(iso, config.langue, true);
@@ -157,7 +168,7 @@
 
 </script>
 
-<section class="statistiques">
+<section class="statistiques" class:material-modern={modernMaterial}>
   <div class="onglets-sous-vue">
     <button class="sous-onglet" class:active={sousVue === "stats"} aria-pressed={sousVue === "stats"} onclick={() => (sousVue = "stats")}>
       <LayoutGrid size={15} strokeWidth={2.2} />
@@ -190,24 +201,26 @@
           <div class="carte-entete">
             <Star size={18} strokeWidth={2.2} color="var(--accent)" />
             <p class="carte-titre">{tr(config.langue, "Taux de notation", "Rating coverage")}</p>
-            <span class="metric-percent">{stats.tauxNotationPct}%</span>
+            <span class="metric-percent" class:metric-complete={stats.tauxNotationPct === 100}>{stats.tauxNotationPct}%</span>
           </div>
-          <div class="barre-progression" role="progressbar" aria-label={tr(config.langue, "Taux de notation", "Rating coverage")} aria-valuemin={0} aria-valuemax={100} aria-valuenow={stats.tauxNotationPct}>
-            <div class="barre-remplie" style="width: {stats.tauxNotationPct}%"></div>
+          <div class="barre-progression" role="progressbar" aria-label={tr(config.langue, "Taux de notation", "Rating coverage")} aria-valuemin={0} aria-valuemax={100} aria-valuenow={stats.tauxNotationPct} aria-valuetext={`${stats.jeuxNotes} / ${stats.totalJeux} · ${stats.tauxNotationPct}%`}>
+            <div class="barre-remplie" class:succes={stats.tauxNotationPct === 100} style="width: {stats.totalJeux ? stats.jeuxNotes / stats.totalJeux * 100 : 0}%"></div>
           </div>
           <p class="carte-valeur">{config.langue === "en" ? `${stats.jeuxNotes} / ${stats.totalJeux} games rated (${stats.tauxNotationPct}%)` : `${stats.jeuxNotes} / ${stats.totalJeux} jeux notés (${stats.tauxNotationPct}%)`}</p>
+          <p class="metric-remaining">{tr(config.langue, "À noter", "Left to rate")} : {stats.totalJeux - stats.jeuxNotes}</p>
         </div>
 
         <div class="carte-stat">
           <div class="carte-entete">
             <RotateCw size={18} strokeWidth={2.2} color="var(--success)" />
             <p class="carte-titre">{tr(config.langue, "Cycle en cours", "Current cycle")}</p>
-            <span class="metric-percent">{stats.dejaFaitsPct}%</span>
+            <span class="metric-percent" class:metric-complete={stats.dejaFaitsPct === 100}>{stats.dejaFaitsPct}%</span>
           </div>
-          <div class="barre-progression" role="progressbar" aria-label={tr(config.langue, "Cycle en cours", "Current cycle")} aria-valuemin={0} aria-valuemax={100} aria-valuenow={stats.dejaFaitsPct}>
-            <div class="barre-remplie succes" style="width: {stats.dejaFaitsPct}%"></div>
+          <div class="barre-progression" role="progressbar" aria-label={tr(config.langue, "Cycle en cours", "Current cycle")} aria-valuemin={0} aria-valuemax={100} aria-valuenow={stats.dejaFaitsPct} aria-valuetext={`${stats.dejaFaits} / ${stats.totalJeux} · ${stats.dejaFaitsPct}%`}>
+            <div class="barre-remplie succes" style="width: {stats.totalJeux ? stats.dejaFaits / stats.totalJeux * 100 : 0}%"></div>
           </div>
           <p class="carte-valeur">{config.langue === "en" ? `${stats.dejaFaits} / ${stats.totalJeux} games already drawn this cycle (${stats.dejaFaitsPct}%)` : `${stats.dejaFaits} / ${stats.totalJeux} jeux déjà tirés ce cycle (${stats.dejaFaitsPct}%)`}</p>
+          <p class="metric-remaining">{tr(config.langue, "Restants dans le cycle", "Left in cycle")} : {stats.totalJeux - stats.dejaFaits}</p>
         </div>
 
         <div class="carte-stat carte-compacte">
@@ -229,17 +242,28 @@
         </div>
       </div>
 
+      <div class="stat-activity-grid" class:has-timeline={timeline.length > 0}>
       <!-- Heatmap : tous supports confondus (l'historique n'est pas filtré
            par plateforme) — la régularité de tirage est une habitude
            personnelle, pas une donnée par plateforme. -->
       <div class="carte-stat">
         <div class="carte-entete">
           <CalendarDays size={18} strokeWidth={2.2} color="var(--accent)" />
-          <p class="carte-titre">{tr(config.langue, "Activité globale · 182 jours", "Global activity · 182 days")}</p>
+          <p class="carte-titre">{tr(config.langue, "Activité globale", "Global activity")}</p>
         </div>
-        <p class="stats-feedback">{activeDays} / {heatmap.length} {tr(config.langue, "jours actifs · toutes plateformes", "active days · all platforms")}</p>
-        <div class="heatmap">
-          {#each heatmap as jour (jour.date)}
+        <div class="stats-filter-row" role="group" aria-label={tr(config.langue, "Période d’activité", "Activity period")}>
+          {#each periods as days}
+            <button type="button" class="sous-onglet" class:active={activityDays === days} aria-pressed={activityDays === days} onclick={() => activityDays = days}>{days} {tr(config.langue, "jours", "days")}</button>
+          {/each}
+        </div>
+        <p class="stats-feedback" role="status">{activity.days[0]?.date} — {activity.days.at(-1)?.date} · {tr(config.langue, "Toutes plateformes", "All platforms")}</p>
+        <div class="activity-metrics">
+          <div><strong>{activity.draws}</strong><span>{tr(config.langue, "Tirages", "Draws")}</span></div>
+          <div><strong>{activity.active}/{activity.days.length}</strong><span>{tr(config.langue, "Jours actifs", "Active days")}</span></div>
+          <div><strong>{activity.peak}</strong><span>{tr(config.langue, "Record / jour", "Peak / day")}</span></div>
+        </div>
+        <div class="heatmap" class:period-short={activityDays === 28} class:period-medium={activityDays === 91} role="img" aria-label={config.langue === "en" ? `${activity.draws} draws on ${activity.active} active days, peak ${activity.peak} per day` : `${activity.draws} tirages sur ${activity.active} jours actifs, maximum ${activity.peak} par jour`}>
+          {#each activity.days as jour (jour.date)}
             <div
               class="case-heatmap"
               data-niveau={jour.niveau}
@@ -247,7 +271,7 @@
             ></div>
           {/each}
         </div>
-        <div class="legende-heatmap">
+        <div class="legende-heatmap" aria-hidden="true">
           <span>{tr(config.langue, "Moins", "Less")}</span>
           {#each [0, 1, 2, 3, 4] as n}
             <div class="case-heatmap" data-niveau={n}></div>
@@ -283,16 +307,18 @@
           </div>
         </div>
       {/if}
+      </div>
   {:else}
     <div class="succes-contenu" use:badgeCardMotion>
-      <div class="badge-overview" use:motionEntrance={180}>
-        <svg class="badge-progress-ring" viewBox="0 0 84 84" aria-hidden="true">
+      <div class="badge-overview" class:metric-complete={progress.percent === 100} use:motionEntrance={180}>
+        <svg class="badge-progress-ring" viewBox="0 0 84 84" role="progressbar" aria-label={tr(config.langue, "Progression des succès", "Achievement progress")} aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress.percent} aria-valuetext={`${progress.count} / ${progress.total} · ${progress.percent}%`}>
           <circle class="badge-ring-track" cx="42" cy="42" r="35" fill="none" stroke-width="6" />
-          <circle class="badge-ring-value" cx="42" cy="42" r="35" fill="none" stroke-width="6" pathLength="100" stroke-dasharray={`${progress.percent} 100`} stroke-linecap={progress.percent === 0 ? "butt" : "round"} transform="rotate(-90 42 42)" />
+          <circle class="badge-ring-value" cx="42" cy="42" r="35" fill="none" stroke-width="6" pathLength="100" stroke-dasharray={`${progress.total ? progress.count / progress.total * 100 : 0} 100`} stroke-linecap={progress.percent === 100 ? "round" : "butt"} transform="rotate(-90 42 42)" />
           <text x="42" y="46" text-anchor="middle">{progress.percent}%</text>
         </svg>
-        <div class="badge-overview-copy"><p class="carte-titre">{tr(config.langue, "Progression des succès", "Achievement progress")}</p><p class="badge-overview-number">{progress.count} / {progress.total}</p><p class="carte-sous-titre">{tr(config.langue, "Succès débloqués, masqués inclus", "Achievements unlocked, including hidden")}</p></div>
+        <div class="badge-overview-copy"><p class="carte-titre">{tr(config.langue, "Progression des succès", "Achievement progress")}</p><p class="badge-overview-number">{progress.count} / {progress.total}</p><p class="carte-sous-titre">{tr(config.langue, "Succès débloqués, masqués inclus", "Achievements unlocked, including hidden")}</p><p class="metric-remaining">{tr(config.langue, "Succès restants", "Achievements remaining")} : {progress.total - progress.count}</p></div>
       </div>
+      {#if bestCollection?.palier}<p class="stats-feedback">{tr(config.langue, "Meilleur palier de collection débloqué", "Highest collection tier unlocked")} : <strong>{LABELS_PALIER[bestCollection.palier]}</strong></p>{/if}
       {#if maskError}<div class="erreur-succes" role="alert">{tr(config.langue, "Enregistrement du masquage non confirmé.", "Visibility settings were not saved.")} <button type="button" class="sous-onglet" onclick={() => saveMask(config)}>{tr(config.langue, "Réessayer", "Retry")}</button></div>{/if}
       {#if chargementSucces}
         <p class="chargement-succes" role="status">{tr(config.langue, "Calcul des succès en cours…", "Calculating achievements…")}</p>
@@ -300,13 +326,30 @@
       {#if erreurSucces}
         <p class="erreur-succes" role="alert">{tr(config.langue, "Calcul ou sauvegarde des succès impossible. Clique de nouveau sur Succès pour réessayer.", "Could not calculate or save achievements. Select Achievements again to retry.")}</p>
       {/if}
+      <div class="badge-filter-panel">
+        <label class="badge-search-label">{tr(config.langue, "Rechercher un succès", "Search achievements")}
+          <input class="badge-search" type="search" bind:value={badgeQuery} placeholder={tr(config.langue, "Nom, description, catégorie…", "Name, description, category…")} />
+        </label>
+        <div class="stats-filter-row" role="group" aria-label={tr(config.langue, "État des succès", "Achievement status")}>
+          {#each badgeFilters as filter}
+            <button type="button" class="sous-onglet" class:active={badgeFilter === filter} aria-pressed={badgeFilter === filter} onclick={() => badgeFilter = filter}>{filter === "all" ? tr(config.langue, "Tous", "All") : filter === "unlocked" ? tr(config.langue, "Débloqués", "Unlocked") : tr(config.langue, "Verrouillés", "Locked")}</button>
+          {/each}
+        </div>
+        <p class="stats-feedback" role="status">{visibleBadges.length} / {progress.total} {tr(config.langue, "succès affichés", "achievements shown")}</p>
+      </div>
       <label class="ligne-masques">
         <input type="checkbox" bind:checked={afficherMasques} />
-        {tr(config.langue, "Afficher les succès masqués", "Show hidden achievements")} ({config.badgesDesactives.length})
+        {tr(config.langue, "Afficher les succès masqués", "Show hidden achievements")} ({hiddenCount})
       </label>
+      {#if visibleBadges.length === 0}
+        <div class="badge-filter-panel" role="status">
+          <p>{tr(config.langue, "Aucun succès ne correspond aux filtres.", "No achievements match your filters.")}</p>
+          <button type="button" class="sous-onglet" onclick={() => { badgeQuery = ""; badgeFilter = "all"; afficherMasques = true; }}>{tr(config.langue, "Afficher tous les succès", "Show all achievements")}</button>
+        </div>
+      {/if}
       {#each ["tirage", "progression", "collection", "special"] as cat}
         {@const categoryProgress = badgeProgress(BADGE_DEFINITIONS.filter(b => b.categorie === cat), unlocked)}
-        {@const defsCategorie = BADGE_DEFINITIONS.filter((b) => b.categorie === cat && (afficherMasques || !estMasque(b.id)))}
+        {@const defsCategorie = visibleBadges.filter(b => b.categorie === cat)}
         {#if defsCategorie.length > 0}
           <div class="groupe-succes">
             <p class="titre-groupe">{config.langue === "en" ? ({ tirage: "Draws", progression: "Progression", collection: "Collection", special: "Special" } as Record<CategorieBadge, string>)[cat as CategorieBadge] : LABELS_CATEGORIE[cat as CategorieBadge]} <span class="group-count">{categoryProgress.count}/{categoryProgress.total}</span></p>
@@ -331,7 +374,7 @@
                     class:verrouille={!debloque}
                     style={debloque ? `color: ${couleur};` : ""}
                   >
-                    <svg class="badge-medal" viewBox="0 0 54 54" fill="none" aria-hidden="true"><circle cx="27" cy="27" r="25" stroke="currentColor" stroke-dasharray="2 4" opacity=".55"/><circle cx="27" cy="27" r="21" stroke="currentColor" opacity=".35"/></svg>
+                    <svg class="badge-medal" viewBox="0 0 54 54" fill="none" aria-hidden="true"><path class="badge-facets" d="M27 2 44 10 52 27 44 44 27 52 10 44 2 27 10 10Z M27 2 27 10 M44 10 39 15 M52 27 44 27 M44 44 39 39 M27 52 27 44 M10 44 15 39 M2 27 10 27 M10 10 15 15" stroke="currentColor" stroke-width="1.2" opacity=".8"/><circle cx="27" cy="27" r="25" stroke="currentColor" stroke-dasharray="2 4" opacity=".55"/><circle cx="27" cy="27" r="21" stroke="currentColor" opacity=".35"/></svg>
                     {#if debloque}<Trophy size={22} strokeWidth={2} />{:else}<Lock size={18} strokeWidth={2} />{/if}
                   </span>
                   {#if def.palier}
@@ -359,14 +402,14 @@
 {#if badgeAgrandi}
   {@const couleur = badgeAgrandi.palier ? COULEURS_PALIER[badgeAgrandi.palier] : "var(--accent)"}
   {@const debloque = estDebloque(badgeAgrandi.id)}
-  <dialog class="carte-agrandie" use:openBadgeDialog={() => (badgeAgrandi = null)} aria-labelledby="badge-title" aria-describedby="badge-description" oncancel={(e) => { e.preventDefault(); badgeAgrandi = null; }}>
+  <dialog class="carte-agrandie" use:openBadgeDialog={() => (badgeAgrandi = null)} class:material-modern={modernMaterial} aria-labelledby="badge-title" aria-describedby="badge-description" oncancel={(e) => { e.preventDefault(); badgeAgrandi = null; }}>
       <button class="fermer-agrandi" onclick={() => (badgeAgrandi = null)} aria-label={tr(config.langue, "Fermer", "Close")}><X size={18} strokeWidth={2.2} /></button>
       <div
         class="icone-agrandie"
         class:verrouille={!debloque}
         style={debloque ? `color: ${couleur};` : ""}
       >
-        <svg class="badge-medal" viewBox="0 0 90 90" fill="none" aria-hidden="true" use:drawResultMotion={debloque}><circle cx="45" cy="45" r="42" stroke="currentColor" stroke-dasharray="3 5" opacity=".4"/><circle data-result-ring cx="45" cy="45" r="37" stroke="currentColor" stroke-width="2" pathLength="1" stroke-dasharray="1" transform="rotate(-90 45 45)" opacity=".65"/></svg>
+        <svg class="badge-medal" viewBox="0 0 90 90" fill="none" aria-hidden="true" use:drawResultMotion={debloque}><path class="badge-facets" d="M45 3 73 17 87 45 73 73 45 87 17 73 3 45 17 17Z M45 3 45 13 M73 17 66 24 M87 45 77 45 M73 73 66 66 M45 87 45 77 M17 73 24 66 M3 45 13 45 M17 17 24 24" stroke="currentColor" stroke-width="1.5" opacity=".8"/><circle cx="45" cy="45" r="42" stroke="currentColor" stroke-dasharray="3 5" opacity=".4"/><circle data-result-ring cx="45" cy="45" r="37" stroke="currentColor" stroke-width="2" pathLength="1" stroke-dasharray="1" transform="rotate(-90 45 45)" opacity=".65"/></svg>
         {#if debloque}<Trophy size={44} strokeWidth={1.8} />{:else}<Lock size={36} strokeWidth={1.8} />{/if}
       </div>
       {#if badgeAgrandi.palier}
@@ -538,6 +581,13 @@
     grid-template-rows: repeat(7, 1fr);
     grid-auto-flow: column;
     grid-auto-columns: minmax(0, 1fr);
+    grid-template-columns: none;
+    max-width: 760px;
+    align-self: center;
+    padding: 5px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--input);
     gap: clamp(1px, .35vw, 3px);
     width: 100%;
     min-width: 0;
@@ -545,13 +595,13 @@
   .case-heatmap {
     aspect-ratio: 1;
     min-width: 0;
-    border-radius: 2px;
+    border-radius: 3px;
     background: color-mix(in srgb, var(--input) 85%, transparent);
     border: 1px solid color-mix(in srgb, var(--border) 40%, transparent);
   }
-  .case-heatmap[data-niveau="1"] { background: color-mix(in srgb, var(--accent) 25%, transparent); }
-  .case-heatmap[data-niveau="2"] { background: color-mix(in srgb, var(--accent) 45%, transparent); }
-  .case-heatmap[data-niveau="3"] { background: color-mix(in srgb, var(--accent) 70%, transparent); }
+  .case-heatmap[data-niveau="1"] { background: color-mix(in srgb, var(--accent) 25%, var(--input)); }
+  .case-heatmap[data-niveau="2"] { background: color-mix(in srgb, var(--accent) 48%, var(--input)); }
+  .case-heatmap[data-niveau="3"] { background: color-mix(in srgb, var(--accent) 74%, var(--input)); }
   .case-heatmap[data-niveau="4"] { background: var(--accent); }
 
   .legende-heatmap {
@@ -859,6 +909,9 @@
   .sous-onglet:disabled { border-style:dashed; color:var(--studio-muted,var(--muted)); }
   /* Four fixed metrics: balanced two-column composition, one when narrow. */
   .grille-cartes { grid-template-columns: repeat(auto-fit,minmax(min(100%,max(230px,calc((100% - var(--space-3)) / 2))),1fr)); }
+  @media (min-width: 1500px) {
+    .grille-cartes { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  }
   .carte-stat, .badge-overview {
     border-color: color-mix(in srgb,var(--accent) 15%,var(--border));
     background: linear-gradient(155deg,var(--studio-top,var(--card)),var(--studio-bottom,var(--card)));
@@ -872,6 +925,9 @@
     box-shadow:inset 0 1px color-mix(in srgb,var(--text) 12%,transparent);
   }
   .carte-titre { flex:1 1 90px; }
+  .metric-remaining { margin:0; color:var(--studio-muted,var(--muted)); font-size:.8rem; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+  .metric-percent.metric-complete { color:var(--success); }
+  .badge-overview.metric-complete .badge-ring-value { stroke:var(--success); }
   .metric-percent { font-family:var(--font-display); font-size:clamp(1.3rem,2.1vw,1.65rem); }
   .barre-progression { height:14px; border-radius:999px; box-shadow:inset 0 2px 3px var(--studio-shadow,#0002); }
   .barre-remplie { border-radius:inherit; background:linear-gradient(180deg,color-mix(in srgb,var(--accent) 88%,var(--glossy-tint,white)),var(--accent) 55%,color-mix(in srgb,var(--accent) 82%,var(--darkbg))); box-shadow:inset 0 1px #ffffff38; transition:width 180ms var(--ui-ease); }
@@ -879,12 +935,6 @@
   .grand-nombre { font-variant-numeric:tabular-nums; letter-spacing:-.025em; font-size:clamp(2rem,4vw,2.65rem); }
   .carte-compacte .carte-entete { justify-content:center; }
   .carte-compacte .carte-titre { flex:0 1 auto; }
-  .heatmap { padding:5px; border:1px solid var(--border); border-radius:8px; background:var(--input); }
-  .case-heatmap { border-radius:3px; }
-  .case-heatmap[data-niveau="1"] { background:color-mix(in srgb,var(--accent) 25%,var(--input)); }
-  .case-heatmap[data-niveau="2"] { background:color-mix(in srgb,var(--accent) 48%,var(--input)); }
-  .case-heatmap[data-niveau="3"] { background:color-mix(in srgb,var(--accent) 74%,var(--input)); }
-  .case-heatmap[data-niveau="4"] { background:var(--accent); }
   .ligne-timeline { gap:12px; padding:7px 3px; }
   .ligne-timeline:not(:last-child)::before { left:7px; top:19px; bottom:-7px; }
   .point-timeline { border:2px solid var(--studio-top,var(--card)); box-shadow:0 0 0 1px var(--studio-outline,var(--accent)); }
@@ -923,6 +973,8 @@
     .onglets-sous-vue,.chips-plateforme,.carte-stat,.badge-overview,.carte-badge,.carte-agrandie,.heatmap,.badge-progress-ring,.icone-badge,.icone-agrandie,.btn-oeil,.fermer-agrandi,.group-count { border-color:CanvasText; background:Canvas; color:CanvasText; box-shadow:none; }
     .sous-onglet.active,.chip-plateforme.active { border:2px solid Highlight; background:Canvas; color:CanvasText; box-shadow:none; }
     .sous-onglet:disabled { color:GrayText; }
+    .metric-percent.metric-complete { color:CanvasText; }
+    .badge-overview.metric-complete .badge-ring-value { stroke:Highlight; }
     .barre-progression { border-color:CanvasText; background:Canvas; box-shadow:none; }
     .barre-remplie,.barre-remplie.succes { background:Highlight; forced-color-adjust:none; box-shadow:none; }
     .case-heatmap { background:Canvas; border-color:CanvasText; forced-color-adjust:none; }
@@ -934,4 +986,39 @@
     .sous-onglet:focus-visible,.chip-plateforme:focus-visible,.badge-open:focus-visible,.btn-oeil:focus-visible,.fermer-agrandi:focus-visible { outline-color:Highlight; }
   }
 
+  /* A09 — independent static materials and bounded activity geometry. */
+  .stat-activity-grid { display:grid; grid-template-columns:minmax(0,1fr); gap:var(--space-3); min-width:0; }
+  @media (min-width:1250px) { .stat-activity-grid.has-timeline { grid-template-columns:minmax(0,1.25fr) minmax(0,1fr); align-items:start; } }
+  .carte-stat,.carte-badge,.badge-overview,.carte-agrandie,.onglets-sous-vue,.chips-plateforme {
+    min-width:0;
+  }
+  .badge-facets { display:none; }
+  @media (forced-colors:none) {
+    /* Only non-Classic surfaces override the original cascade. */
+    .material-modern .carte-stat,.material-modern .carte-badge:not(.masque),.material-modern .badge-overview,.material-modern.carte-agrandie,.material-modern .onglets-sous-vue,.material-modern .chips-plateforme {
+      background:var(--gd-material-panel, var(--card)); box-shadow:var(--gd-material-depth,none);
+    }
+    .material-modern .badge-facets { display:block; }
+    .material-modern .icone-badge:not(.verrouille),.material-modern .icone-agrandie:not(.verrouille) {
+      background:linear-gradient(145deg,color-mix(in srgb,currentColor 28%,var(--studio-top,var(--card))),var(--input) 48%,color-mix(in srgb,currentColor 14%,var(--card)) 49%,var(--input));
+    }
+  }
+  .carte-agrandie { box-sizing:border-box; }
+  .carte-agrandie > * { flex-shrink:0; max-width:100%; }
+  .badge-open > * { max-width:100%; }
+  @media (max-width:380px) { .badge-overview { flex-wrap:wrap; } .badge-overview-copy { flex:1 1 125px; } }
+  /* Q23 — static presentation, no polling or additional animation. */
+  .stats-filter-row { display:flex; flex-wrap:wrap; gap:6px; min-width:0; }
+  .stats-filter-row .sous-onglet { min-height:36px; }
+  .activity-metrics { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px; }
+  .activity-metrics > div { display:grid; gap:4px; padding:8px; border:1px solid var(--border); background:var(--input); border-radius:var(--radius-sm); min-width:0; }
+  .activity-metrics strong { color:var(--studio-text,var(--text)); font-size:clamp(.95rem,2vw,1.35rem); font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+  .activity-metrics span { color:var(--studio-muted,var(--muted)); font-size:.75rem; overflow-wrap:anywhere; }
+  .heatmap.period-short { max-width:160px; align-self:flex-start; }
+  .heatmap.period-medium { max-width:390px; align-self:flex-start; }
+  .badge-filter-panel { display:flex; flex-direction:column; gap:8px; padding:12px; border:1px solid var(--border); border-radius:var(--radius-md,10px); background:var(--card); min-width:0; }
+  .badge-search-label { display:grid; gap:6px; color:var(--studio-text,var(--text)); font-size:.84rem; }
+  .badge-search { width:100%; min-width:0; min-height:40px; box-sizing:border-box; background:var(--input); color:var(--text); border:1px solid var(--border); border-radius:var(--radius-sm); padding:8px 12px; font:inherit; }
+  .badge-search:focus-visible,.stats-filter-row .sous-onglet:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+  @media (forced-colors:active) { .badge-search:focus-visible,.stats-filter-row .sous-onglet:focus-visible { outline-color:Highlight; } .activity-metrics > div,.badge-filter-panel,.badge-search { background:Canvas; color:CanvasText; border-color:CanvasText; } }
 </style>

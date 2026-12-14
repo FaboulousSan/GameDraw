@@ -343,14 +343,47 @@ export function calculerStatsPourBadges(
   const jours = new Set(historique.entrees.map((e) => new Date(e.drawnAt).getDay()));
   const deuxDernieres = historique.entrees.slice(-2);
   const troisDernieres = historique.entrees.slice(-3);
-  const notes = tousLesJeux.filter((j) => j.note > 0).map((j) => j.note);
+  const notes: number[] = [];
   // Date calendaire locale (pas l'ISO complet) — deux tirages le même jour
   // à des heures différentes comptent pour une seule journée.
   const datesCalendaires = historique.entrees.map((e) => new Date(e.drawnAt).toDateString());
   const datesDistinctes = new Set(datesCalendaires);
   const tagsUniques = new Set<string>();
+  const statuts = new Set<string>();
+  let jeuxTermines = 0, jeux100 = 0, jeuxAbandonnes = 0, defisComplets = 0;
+  let jeuxCoupDeCoeur = 0, jeuxEnvieDeFaire = 0, jeuxAvecDescription = 0;
+  let jeuxAvecCommentaire = 0, jeuxAvecTag = 0, heuresJoueesTotal = 0;
+  let jeuxNotesEtCommentes = 0, jeuxAvecJaquette = 0, jeuxNotesTrois = 0, jeuxEnCours = 0;
+  let aJeuTousDefisComplets = false, aLongueDescription = false, aBeaucoupDeTags = false, aBeaucoupDeDefis = false;
+  let aGrosMorceau = false, aPetitPlaisir = false;
   for (const j of tousLesJeux) {
-    for (const t of j.tags.split(",").map((x) => x.trim().toLowerCase()).filter(Boolean)) tagsUniques.add(t);
+    const statut = j.statut, note = j.note, description = j.description.trim(), commentaire = j.commentaire.trim();
+    const tags = j.tags.split(",").map(t => t.trim()).filter(Boolean);
+    statuts.add(statut);
+    if (statut === "Termine") jeuxTermines++;
+    if (statut === "Abandonne") jeuxAbandonnes++;
+    if (statut === "EnCours") jeuxEnCours++;
+    if (j.complete100) jeux100++;
+    if (j.coupDeCoeur) jeuxCoupDeCoeur++;
+    if (j.envieDeFaire) jeuxEnvieDeFaire++;
+    if (note > 0) notes.push(note);
+    if (note === 3) jeuxNotesTrois++;
+    if (description.length) jeuxAvecDescription++;
+    if (commentaire.length) jeuxAvecCommentaire++;
+    if (note > 0 && commentaire.length) jeuxNotesEtCommentes++;
+    if (j.tags.trim().length) jeuxAvecTag++;
+    if (j.cover) jeuxAvecJaquette++;
+    heuresJoueesTotal += j.heuresJouees ?? 0;
+    let completed = 0;
+    for (const d of j.defis) if (d.complete) completed++;
+    defisComplets += completed;
+    aJeuTousDefisComplets ||= j.defis.length >= 5 && completed === j.defis.length;
+    aBeaucoupDeDefis ||= j.defis.length >= 10;
+    aLongueDescription ||= description.length >= 200;
+    aBeaucoupDeTags ||= tags.length >= 5;
+    aGrosMorceau ||= (j.heuresJouees ?? 0) >= 100;
+    aPetitPlaisir ||= statut === "Termine" && j.heuresJouees !== null && j.heuresJouees > 0 && j.heuresJouees < 5;
+    for (const t of tags) tagsUniques.add(t.toLowerCase());
   }
 
   const tiragesParJour: Record<string, number> = {};
@@ -388,20 +421,20 @@ export function calculerStatsPourBadges(
 
   return {
     nombreTirages: historique.entrees.length,
-    jeuxTermines: tousLesJeux.filter((j) => j.statut === "Termine").length,
-    jeux100: tousLesJeux.filter((j) => j.complete100).length,
-    jeuxAbandonnes: tousLesJeux.filter((j) => j.statut === "Abandonne").length,
-    defisComplets: tousLesJeux.reduce((somme, j) => somme + j.defis.filter((d) => d.complete).length, 0),
-    jeuxCoupDeCoeur: tousLesJeux.filter((j) => j.coupDeCoeur).length,
-    jeuxEnvieDeFaire: tousLesJeux.filter((j) => j.envieDeFaire).length,
-    jeuxNotes: tousLesJeux.filter((j) => j.note > 0).length,
+    jeuxTermines,
+    jeux100,
+    jeuxAbandonnes,
+    defisComplets,
+    jeuxCoupDeCoeur,
+    jeuxEnvieDeFaire,
+    jeuxNotes: notes.length,
     totalJeux: tousLesJeux.length,
     plateformesAvecJeux: bibliotheques.filter((b) => b.jeux.length > 0).length,
-    jeuxAvecDescription: tousLesJeux.filter((j) => j.description.trim().length > 0).length,
-    jeuxAvecCommentaire: tousLesJeux.filter((j) => j.commentaire.trim().length > 0).length,
-    jeuxAvecTag: tousLesJeux.filter((j) => j.tags.trim().length > 0).length,
+    jeuxAvecDescription,
+    jeuxAvecCommentaire,
+    jeuxAvecTag,
     nombreStatutsPersonnalises,
-    heuresJoueesTotal: tousLesJeux.reduce((somme, j) => somme + (j.heuresJouees ?? 0), 0),
+    heuresJoueesTotal,
     joursDeSemaineTires: jours,
     aTireDeNuit: heures.some((h) => h >= 0 && h < 5),
     aTireTresTot: heures.some((h) => h >= 5 && h < 8),
@@ -420,19 +453,19 @@ export function calculerStatsPourBadges(
     jeuxNoteMax: notes.filter((n) => n >= 5).length,
     moyenneNotes: notes.length > 0 ? notes.reduce((a, b) => a + b, 0) / notes.length : 0,
     joursDistinctsTires: datesDistinctes.size,
-    pctTermine: tousLesJeux.length > 0 ? (tousLesJeux.filter((j) => j.statut === "Termine").length / tousLesJeux.length) * 100 : 0,
+    pctTermine: tousLesJeux.length > 0 ? (jeuxTermines / tousLesJeux.length) * 100 : 0,
     tousJeuxDifferents:
       historique.entrees.length >= 20 && new Set(historique.entrees.map((e) => e.gameId)).size === historique.entrees.length,
-    tousAvecJaquette: tousLesJeux.length >= 10 && tousLesJeux.every((j) => !!j.cover),
+    tousAvecJaquette: tousLesJeux.length >= 10 && jeuxAvecJaquette === tousLesJeux.length,
     maxTiragesUnJour: Math.max(0, ...Object.values(tiragesParJour)),
-    aJeuTousDefisComplets: tousLesJeux.some((j) => j.defis.length >= 5 && j.defis.every((d) => d.complete)),
-    aLongueDescription: tousLesJeux.some((j) => j.description.trim().length >= 200),
-    aBeaucoupDeTags: tousLesJeux.some((j) => j.tags.split(",").map((t) => t.trim()).filter(Boolean).length >= 5),
-    aBeaucoupDeDefis: tousLesJeux.some((j) => j.defis.length >= 10),
-    tousNotes: tousLesJeux.length >= 20 && tousLesJeux.every((j) => j.note > 0),
-    aGrosMorceau: tousLesJeux.some((j) => (j.heuresJouees ?? 0) >= 100),
-    aPetitPlaisir: tousLesJeux.some((j) => j.statut === "Termine" && j.heuresJouees !== null && j.heuresJouees > 0 && j.heuresJouees < 5),
-    statutsCouverts: new Set(tousLesJeux.map((j) => j.statut)).size,
+    aJeuTousDefisComplets,
+    aLongueDescription,
+    aBeaucoupDeTags,
+    aBeaucoupDeDefis,
+    tousNotes: tousLesJeux.length >= 20 && notes.length === tousLesJeux.length,
+    aGrosMorceau,
+    aPetitPlaisir,
+    statutsCouverts: statuts.size,
     nbBadgesDebloques: usage.nbBadgesDebloques ?? 0,
     aUtiliseTirageMultiple: usage.aUtiliseTirageMultiple ?? false,
     aUtiliseRouletteRusse: usage.aUtiliseRouletteRusse ?? false,
@@ -440,30 +473,30 @@ export function calculerStatsPourBadges(
     nbThemesEssayes: usage.nbThemesEssayes ?? 0,
     serieJoursMax: serieMax,
     aNotesExtremes: notes.includes(5) && notes.includes(1),
-    jeuxNotesEtCommentes: tousLesJeux.filter((j) => j.note > 0 && j.commentaire.trim().length > 0).length,
+    jeuxNotesEtCommentes,
     tagsDistincts: tagsUniques.size,
-    jeuxAvecJaquette: tousLesJeux.filter((j) => !!j.cover).length,
+    jeuxAvecJaquette,
     aRepriseApresPause: ecartMaxJours >= 30,
     maxTiragesUneNuit: maxNuit,
     poolAuTirage: tousLesJeux.length,
     aVidePool: bibliotheques.some((b) => b.jeux.length > 0 && b.jeux.every((j) => j.dejaFait)),
     aTireSamedi: jours.has(6),
     aTireDimanche: jours.has(0),
-    jeuxNotesTrois: tousLesJeux.filter((j) => j.note === 3).length,
-    statutsDistincts: new Set(tousLesJeux.map((j) => j.statut)).size,
-    partNotee: tousLesJeux.length > 0 ? tousLesJeux.filter((j) => j.note > 0).length / tousLesJeux.length : 0,
-    partTaguee: tousLesJeux.length > 0 ? tousLesJeux.filter((j) => j.tags.trim().length > 0).length / tousLesJeux.length : 0,
+    jeuxNotesTrois,
+    statutsDistincts: statuts.size,
+    partNotee: tousLesJeux.length > 0 ? notes.length / tousLesJeux.length : 0,
+    partTaguee: tousLesJeux.length > 0 ? jeuxAvecTag / tousLesJeux.length : 0,
     // Approximation assumée : l'app ne date pas le passage à 100%, on ne peut
     // donc pas savoir si deux jeux l'ont été le MÊME jour. On se rabat sur
     // "au moins 2 jeux à 100%", ce qui reste un jalon honnête.
-    maxCentUnJour: tousLesJeux.filter((j) => j.complete100).length,
+    maxCentUnJour: jeux100,
     aTireAubeStricte: heures.some((h) => h >= 5 && h < 6),
     maxTiragesUnePlateforme: (() => {
       const parPlateforme: Record<string, number> = {};
       for (const e of historique.entrees) parPlateforme[e.platformId] = (parPlateforme[e.platformId] ?? 0) + 1;
       return Object.keys(parPlateforme).length > 0 ? Math.max(...Object.values(parPlateforme)) : 0;
     })(),
-    jeuxEnCours: tousLesJeux.filter((j) => j.statut === "EnCours").length,
+    jeuxEnCours,
     partMaxUnSeulJeu: (() => {
       if (historique.entrees.length === 0) return 0;
       const parJeu: Record<string, number> = {};
@@ -649,4 +682,14 @@ export function badgesDebloquables(stats: StatsPourBadges): string[] {
  * longtemps. */
 export function nouveauxBadges(debloquables: string[], dejaDebloquees: string[]): string[] {
   return debloquables.filter((id) => !dejaDebloquees.includes(id));
+}
+
+/** The highest collection tier is useful for summaries; all individual awards are retained. */
+export function highestCollectionBadge(ids: Iterable<string>): BadgeDefinition | undefined {
+  const known = new Set(ids);
+  for (const palier of ["legende", "diamant", "platine", "or", "argent", "bronze"]) {
+    const id = `collection_${palier}`;
+    if (known.has(id)) return BADGE_DEFINITIONS.find(b => b.id === id);
+  }
+  return undefined;
 }

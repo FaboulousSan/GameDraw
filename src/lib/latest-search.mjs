@@ -2,7 +2,7 @@
  * one pending latest request. Native reads already submitted cannot be aborted. */
 export function createLatestSearch({ scan, publish, fail, busy, delay = 250, schedule = setTimeout, cancel = clearTimeout }) {
   let generation = 0, timer = null, queued = null, running = false, disposed = false;
-  function clear() { if (timer !== null) { cancel(timer); timer = null; } queued = null; }
+  function clear() { const previous = timer; timer = null; queued = null; if (previous !== null) cancel(previous); }
   async function pump() {
     if (disposed || running || !queued) return;
     const { query, id } = queued; queued = null; running = true;
@@ -15,9 +15,15 @@ export function createLatestSearch({ scan, publish, fail, busy, delay = 250, sch
     submit(query) {
       if (disposed) return;
       const id = ++generation; clear();
-      if (!query.trim()) { publish(null); busy(false); return; }
+      const current = () => !disposed && id === generation;
+      if (!query.trim()) { publish(null); if (current()) busy(false); return; }
       busy(true);
-      timer = schedule(() => { timer = null; if (!disposed && id === generation) { queued = {query: query.trim(), id}; void pump(); } }, delay);
+      if (!current()) return;
+      timer = schedule(() => {
+        // A cancelled callback must never clear a newer debounce handle.
+        if (!current() || timer === null) return;
+        timer = null; queued = {query: query.trim(), id}; void pump();
+      }, delay);
     },
     dispose() { disposed = true; generation++; clear(); },
   };

@@ -201,7 +201,7 @@ fn asset_edition(name: &str) -> &'static str {
 }
 fn client() -> Result<reqwest::Client, String> {
     reqwest::Client::builder().https_only(true)
-        .user_agent("GameDraw/1.0.8 (+GitHub Releases updater)")
+        .user_agent("GameDraw/1.0.9 (+GitHub Releases updater)")
         .timeout(Duration::from_secs(90))
         .build().map_err(|e| format!("Client GitHub : {e}"))
 }

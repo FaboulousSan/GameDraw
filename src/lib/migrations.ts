@@ -37,7 +37,7 @@ const MIGRATIONS: Record<string, Record<number, Migration>> = {
       objectifsDisponibles: d.objectifsDisponibles ?? [15, 30, 45, 60, 90],
       nombreHistorique: d.nombreHistorique ?? 50,
       densite: d.densite ?? "normal",
-      afficherSelecteurTheme: d.afficherSelecteurTheme ?? true,
+      afficherSelecteurTheme: d.afficherSelecteurTheme ?? false,
     }),
     // v10 (Phase 7 — Options > Jeux & Statuts) : les statuts deviennent
     // extensibles (StatutDefinition) au lieu d'un type figé.
@@ -342,6 +342,10 @@ export function migrate<T>(kind: keyof typeof MIGRATIONS, data: unknown): T {
     // Préserver les préférences déjà enregistrées : activer automatiquement
     // seulement pour les nouvelles installations, pas lors d'une migration.
     // Separate delivery channels without resurrecting disabled legacy events.
+    d.drawManualStop = d.drawManualStop === true;
+    d.drawDefaultManualStop = d.drawDefaultManualStop === true;
+    d.afficherSelecteurTheme = d.afficherSelecteurTheme === true;
+    d.sourcesCoverActives = { ...SOURCES_COVER_PAR_DEFAUT, ...d.sourcesCoverActives };
     d.notifierFinSession ??= true;
     d.notifierSucces ??= true;
     d.notifierFinSessionWindows ??= d.notifierFinSession;

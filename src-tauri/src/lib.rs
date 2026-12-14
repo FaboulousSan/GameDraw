@@ -3,13 +3,18 @@ mod data;
 mod cover_utils;
 mod library_archive;
 mod steam_assets;
+mod steam_portrait;
 mod steamgriddb_public;
+mod igdb;
 mod github_updates;
 mod persistence_guard;
 mod update_receipt;
 mod draw_transaction;
 mod recovery_center;
 mod windows_notifications;
+mod performance_monitor;
+mod christmas_desktop;
+mod windows_startup;
 
 use data::{AppConfig, Badges, DrawSession, GameLibrary, Historique, Platform};
 use std::path::PathBuf;
@@ -241,32 +246,56 @@ const ID_TRAY_GAMEDRAW: &str = "gamedraw-main";
 fn image_icone_fenetre(variante: &str) -> Result<tauri::image::Image<'static>, String> {
     // Les anciens identifiants "bleu" et "v2" restent compatibles avec
     // config.json sans migration du schema (ils basculent vers la claire).
-    let bytes = if variante == "sombre" { ICONE_SOMBRE_RGBA } else { ICONE_CLAIRE_RGBA };
+    let bytes: &[u8] = match variante { "noel-sombre" => include_bytes!("../icons/christmas/dark-256.png"), "noel-clair" => include_bytes!("../icons/christmas/light-256.png"), "sombre" => ICONE_SOMBRE_RGBA, _ => ICONE_CLAIRE_RGBA };
     tauri::image::Image::from_bytes(bytes)
         .map(|image| image.to_owned())
         .map_err(|e| format!("decodage icone RGBA : {e}"))
 }
 
 fn image_icone_tray(variante: &str) -> Result<tauri::image::Image<'static>, String> {
-    let bytes = if variante == "sombre" { ICONE_SOMBRE_TRAY_RGBA } else { ICONE_CLAIRE_TRAY_RGBA };
+    let bytes: &[u8] = match variante { "noel-sombre" => include_bytes!("../icons/christmas/dark-32.png"), "noel-clair" => include_bytes!("../icons/christmas/light-32.png"), "sombre" => ICONE_SOMBRE_TRAY_RGBA, _ => ICONE_CLAIRE_TRAY_RGBA };
     tauri::image::Image::from_bytes(bytes)
         .map(|image| image.to_owned())
         .map_err(|e| format!("decodage icone tray RGBA : {e}"))
 }
 
 #[tauri::command]
-fn definir_icone_fenetre(window: tauri::WebviewWindow, variante: String) -> Result<(), String> {
+fn definir_icone_fenetre(window: tauri::WebviewWindow, variante: String, festive_window: Option<bool>, festive_tray: Option<bool>) -> Result<(), String> {
+    let window_variant = seasonal_variant(&variante, festive_window.unwrap_or(false));
+    let tray_variant = seasonal_variant(&variante, festive_tray.unwrap_or(false));
     // La fenetre et le bouton dans la barre des taches partagent son icone.
     window
-        .set_icon(image_icone_fenetre(&variante)?)
+        .set_icon(image_icone_fenetre(window_variant)?)
         .map_err(|e| format!("application icone de fenetre : {e}"))?;
     // Si l'utilisateur active la reduction en barre systeme, conserver la
     // meme identite visuelle dans la zone de notification (sans recreer tray).
     if let Some(tray) = window.app_handle().tray_by_id(ID_TRAY_GAMEDRAW) {
-        tray.set_icon(Some(image_icone_tray(&variante)?))
+        tray.set_icon(Some(image_icone_tray(tray_variant)?))
             .map_err(|e| format!("application icone de barre systeme : {e}"))?;
     }
     Ok(())
+}
+
+fn seasonal_variant(normal: &str, festive: bool) -> &str {
+    match (normal == "sombre", festive) { (true,true) => "noel-sombre", (false,true) => "noel-clair", (true,false) => "sombre", _ => "defaut" }
+}
+#[cfg(test)]
+#[test]
+fn seasonal_icon_preserves_base_style() {
+    assert_eq!(seasonal_variant("sombre", true), "noel-sombre");
+    assert_eq!(seasonal_variant("defaut", true), "noel-clair");
+    assert_eq!(seasonal_variant("sombre", false), "sombre");
+    assert_eq!(seasonal_variant("defaut", false), "defaut");
+}
+fn startup_seasonal_icon(config: &AppConfig, key: &str) -> bool {
+    use chrono::Datelike;
+    let Some(p) = config.christmas.as_ref() else { return false; };
+    let active = match p.get("mode").and_then(|v| v.as_str()) { Some("off") => false, Some("on") => true, _ => chrono::Local::now().month() == 12 };
+    active && p.get(key).and_then(|v| v.as_bool()) == Some(true)
+}
+#[tauri::command]
+async fn sync_christmas_desktop(app: AppHandle, enabled: bool, festive: bool, dark: bool) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || christmas_desktop::sync(&app, enabled, festive, dark)).await.map_err(|e| e.to_string())?
 }
 
 // --- RAWG (recherche de jaquette en ligne) — Phase 4 ------------------------
@@ -306,11 +335,12 @@ async fn rawg_search(app: AppHandle, api_key: String, query: String) -> Result<V
         data::url_encode(&query)
     );
     let result: Result<Vec<RawgGame>, String> = async {
-        let resp = reqwest::get(&url).await.map_err(|e| format!("requête RAWG : {e}"))?;
+        let client = reqwest::Client::builder().timeout(std::time::Duration::from_secs(20)).build().map_err(|_| "Client RAWG indisponible.")?;
+        let resp = client.get(&url).send().await.map_err(|_| "Recherche RAWG impossible (réseau ou délai dépassé).")?;
         if !resp.status().is_success() {
             return Err(format!("RAWG a répondu {}", resp.status()));
         }
-        let data: RawgSearchResponse = resp.json().await.map_err(|e| format!("réponse RAWG : {e}"))?;
+        let data: RawgSearchResponse = resp.json().await.map_err(|_| "Réponse RAWG illisible.")?;
         Ok(data
             .results
             .into_iter()
@@ -338,7 +368,7 @@ struct SteamStoreSearchResponse {
 struct SteamStoreItemRaw {
     id: i64,
     name: String,
-    tiny_image: Option<String>,
+
 }
 
 #[tauri::command]
@@ -348,16 +378,19 @@ async fn steam_store_search(app: AppHandle, query: String) -> Result<Vec<RawgGam
         data::url_encode(&query)
     );
     let result: Result<Vec<RawgGame>, String> = async {
-        let resp = reqwest::get(&url).await.map_err(|e| format!("requête Steam : {e}"))?;
+        let client = reqwest::Client::builder().timeout(std::time::Duration::from_secs(20)).build().map_err(|_| "Client Steam indisponible.")?;
+        let resp = client.get(&url).send().await.map_err(|_| "Recherche Steam impossible (réseau ou délai dépassé).")?;
         if !resp.status().is_success() {
             return Err(format!("Steam a répondu {}", resp.status()));
         }
         let data: SteamStoreSearchResponse = resp.json().await.map_err(|e| format!("réponse Steam : {e}"))?;
-        Ok(data
-            .items
-            .into_iter()
-            .map(|it| RawgGame { id: it.id, nom: it.name, cover_url: it.tiny_image })
-            .collect())
+        let items: Vec<_> = data.items.into_iter().filter(|item| item.id > 0).take(20).collect();
+        let ids: Vec<_> = items.iter().map(|item| item.id).collect();
+        let metadata = steam_asset_metadata(&ids).await;
+        Ok(items.into_iter().map(|it| {
+            let portrait = metadata.as_ref().and_then(|payload| steam_assets::portrait_urls(it.id, payload).into_iter().next());
+            RawgGame { id: it.id, nom: it.name, cover_url: portrait.or_else(|| steam_assets::legacy_portrait_urls(it.id).into_iter().nth(1)) }
+        }).collect())
     }
     .await;
     logged(&app, "steam_store_search", result)
@@ -552,10 +585,15 @@ mod steamgriddb_hf5_tests {
 #[tauri::command]
 async fn download_cover(app: AppHandle, platform_id: String, game_id: String, url: String) -> Result<String, String> {
     let _operation = data_operation(&app)?;
-    let result: Result<String, String> = async {
-        cover_utils::safe_id(&platform_id)?;
-        cover_utils::safe_id(&game_id)?;
-        let parsed = reqwest::Url::parse(&url).map_err(|e| format!("Adresse de jaquette incorrecte: {e}"))?;
+    let result = download_cover_with_policy(&app, &platform_id, &game_id, &url, false).await;
+    logged(&app, "download_cover", result)
+}
+
+// The caller holds a data operation guard throughout the transfer and publication.
+async fn download_cover_with_policy(app: &AppHandle, platform_id: &str, game_id: &str, url: &str, steam_only: bool) -> Result<String, String> {
+        cover_utils::safe_id(platform_id)?;
+        cover_utils::safe_id(game_id)?;
+        let parsed = reqwest::Url::parse(url).map_err(|e| format!("Adresse de jaquette incorrecte: {e}"))?;
         if !["https", "http"].contains(&parsed.scheme()) {
             return Err("Les jaquettes distantes doivent utiliser HTTP ou HTTPS.".into());
         }
@@ -565,7 +603,7 @@ async fn download_cover(app: AppHandle, platform_id: String, game_id: String, ur
         let client = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(25))
             .build().map_err(|e| format!("Client HTTP: {e}"))?;
-        let resp = client.get(parsed).send().await.map_err(|e| format!("Téléchargement de jaquette impossible: {e}"))?;
+        let resp = client.get(parsed).header(reqwest::header::ACCEPT, "image/jpeg,image/png,image/webp,image/gif;q=0.9,*/*;q=0.1").send().await.map_err(|_| "Téléchargement de jaquette impossible. Vérifie le réseau et réessaie.".to_string())?;
         if !resp.status().is_success() {
             return Err(format!("Image non accessible (HTTP {}). Essaie une autre source ou un fichier local.", resp.status()));
         }
@@ -575,73 +613,73 @@ async fn download_cover(app: AppHandle, platform_id: String, game_id: String, ur
         // Content-Length peut être absent ou mensonger : plafonner pendant le transfert.
         let mut stream = resp;
         let mut bytes = Vec::new();
-        while let Some(chunk) = stream.chunk().await.map_err(|e| format!("Lecture de l'image: {e}"))? {
+        while let Some(chunk) = stream.chunk().await.map_err(|_| "Lecture de l’image interrompue. Réessaie.".to_string())? {
             if chunk.len() > cover_utils::MAX_COVER_BYTES.saturating_sub(bytes.len()) {
                 return Err("Jaquette trop volumineuse pendant le transfert (limite 15 Mio).".into());
             }
             bytes.extend_from_slice(&chunk);
         }
-        let dir = data_dir(&app)?;
-        cover_utils::store_managed_image(&dir, &platform_id, &game_id, &bytes)
-    }.await;
-    logged(&app, "download_cover", result)
+        if steam_only { steam_portrait::validate(&bytes)?; }
+        let dir = data_dir(app)?;
+        cover_utils::store_managed_image(&dir, platform_id, game_id, &bytes)
 }
 
 /// Métadonnées d'assets Steam : les nouveaux jeux peuvent utiliser un chemin
 /// de contenu haché que l'ancienne URL fixe ne connaît pas. L'API est publique,
 /// sans compte ni clé ; si elle échoue, on retente les anciennes URL de jaquette.
-async fn steam_asset_urls(app_id: i64) -> Vec<String> {
+async fn steam_asset_metadata(app_ids: &[i64]) -> Option<serde_json::Value> {
+    let ids: Vec<_> = app_ids.iter().copied().filter(|id| *id > 0).take(20).map(|id| serde_json::json!({"appid": id})).collect();
+    if ids.is_empty() { return None; }
     let input = serde_json::json!({
-        "ids": [{"appid": app_id}],
+        "ids": ids,
         "context": {"language": "english", "country_code": "FR", "steam_realm": 1},
         "data_request": {"include_assets": true}
     });
     let client = match reqwest::Client::builder().timeout(std::time::Duration::from_secs(9)).build() {
         Ok(client) => client,
-        Err(_) => return Vec::new(),
+        Err(_) => return None,
     };
     let response = match client
         .get("https://api.steampowered.com/IStoreBrowseService/GetItems/v1/")
         .query(&[("input_json", input.to_string())]).send().await
     {
         Ok(response) if response.status().is_success() => response,
-        _ => return Vec::new(),
+        _ => return None,
     };
     // Les métadonnées ont une taille très limitée, même sans Content-Length.
     const MAX_METADATA_BYTES: usize = 512 * 1024;
-    if response.content_length().is_some_and(|len| len > MAX_METADATA_BYTES as u64) { return Vec::new(); }
+    if response.content_length().is_some_and(|len| len > MAX_METADATA_BYTES as u64) { return None; }
     let mut stream = response;
     let mut bytes = Vec::new();
     loop {
         match stream.chunk().await {
             Ok(Some(chunk)) if chunk.len() <= MAX_METADATA_BYTES.saturating_sub(bytes.len()) => bytes.extend_from_slice(&chunk),
             Ok(None) => break,
-            _ => return Vec::new(),
+            _ => return None,
         }
     }
-    match serde_json::from_slice::<serde_json::Value>(&bytes) {
-        Ok(payload) => steam_assets::portrait_urls(app_id, &payload),
-        Err(_) => Vec::new(),
-    }
+    serde_json::from_slice::<serde_json::Value>(&bytes).ok()
+}
+
+async fn steam_asset_urls(app_id: i64) -> Vec<String> {
+    steam_asset_metadata(&[app_id]).await.map(|payload| steam_assets::portrait_urls(app_id, &payload)).unwrap_or_default()
 }
 
 /// Sans clé SteamGridDB : en premier, la jaquette Steam HD issue du vrai chemin
-/// officiel (incluant les chemins hachés), puis les anciennes URL. Le header
-/// horizontal ne remplace le portrait que si aucune jaquette portrait n'existe.
+/// officiel (incluant les chemins hachés), puis les anciennes URL portrait.
+/// Ne jamais remplacer automatiquement une jaquette par une bannière.
 #[tauri::command]
 async fn download_steam_cover(app: AppHandle, platform_id: String, game_id: String, steam_app_id: i64) -> Result<String, String> {
     let _operation = data_operation(&app)?;
     cover_utils::safe_id(&platform_id)?;
     cover_utils::safe_id(&game_id)?;
-    if steam_app_id <= 0 { return Err("Identifiant Steam invalide.".into()); }
+    if !(1..=u32::MAX as i64).contains(&steam_app_id) { return Err("Identifiant Steam invalide.".into()); }
     let mut urls = steam_asset_urls(steam_app_id).await;
     urls.extend(steam_assets::legacy_portrait_urls(steam_app_id));
-    // Secours en dernier ressort : format horizontal, affichage complet avec contain.
-    urls.push(format!("https://shared.steamstatic.com/store_item_assets/steam/apps/{steam_app_id}/header.jpg"));
     let mut deja_vus = std::collections::HashSet::new();
     for url in urls {
         if !deja_vus.insert(url.clone()) { continue; }
-        match download_cover(app.clone(), platform_id.clone(), game_id.clone(), url).await {
+        match download_cover_with_policy(&app, &platform_id, &game_id, &url, true).await {
             Ok(path) => return Ok(path),
             Err(message) if message.contains("Téléchargement de jaquette impossible") => {
                 return Err(format!("Réseau Steam indisponible : {message}"));
@@ -660,9 +698,7 @@ fn save_local_cover(app: AppHandle, platform_id: String, game_id: String, source
         cover_utils::safe_id(&platform_id)?;
         cover_utils::safe_id(&game_id)?;
         let source = std::path::Path::new(&source_path);
-        let size = std::fs::metadata(source).map_err(|e| format!("Fichier inaccessible: {e}"))?.len();
-        if size > cover_utils::MAX_COVER_BYTES as u64 { return Err("Image trop volumineuse (limite 15 Mio).".into()); }
-        let bytes = std::fs::read(source).map_err(|e| format!("Lecture de l'image locale: {e}"))?;
+        let bytes = cover_utils::read_bounded_cover(source)?;
         let dir = data_dir(&app)?;
         cover_utils::store_managed_image(&dir, &platform_id, &game_id, &bytes)
     })();
@@ -699,19 +735,15 @@ fn save_clipboard_cover(app: AppHandle, platform_id: String, game_id: String, im
 #[tauri::command]
 fn read_cover_data_url(app: AppHandle, path: String) -> Result<String, String> {
     let _operation = data_operation(&app)?;
-    use base64::Engine as _;
     let result: Result<String, String> = (|| {
         let dir = std::fs::canonicalize(data_dir(&app)?).map_err(|e| format!("Données GameDraw introuvables: {e}"))?;
         let file = std::fs::canonicalize(&path).map_err(|e| format!("Jaquette introuvable: {e}"))?;
         if !file.starts_with(&dir.join("images")) {
             return Err("Accès refusé : la jaquette doit appartenir à GameDraw.".into());
         }
-        if std::fs::metadata(&file).map_err(|e| e.to_string())?.len() > cover_utils::MAX_COVER_BYTES as u64 {
-            return Err("Jaquette trop volumineuse.".into());
-        }
-        let bytes = std::fs::read(&file).map_err(|e| format!("Lecture jaquette: {e}"))?;
+        let bytes = cover_utils::read_bounded_cover(&file)?;
         let (_, mime) = cover_utils::format_image(&bytes)?;
-        Ok(format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes)))
+        Ok(cover_utils::cover_data_url(&bytes, mime))
     })();
     logged(&app, "read_cover_data_url", result)
 }
@@ -772,7 +804,8 @@ async fn steam_owned_games(app: AppHandle, api_key: String, steam_id: String) ->
         data::url_encode(&steam_id)
     );
     let result: Result<Vec<SteamGame>, String> = async {
-        let resp = reqwest::get(&url).await.map_err(|e| format!("requête Steam : {e}"))?;
+        let client = reqwest::Client::builder().timeout(std::time::Duration::from_secs(20)).build().map_err(|_| "Client Steam indisponible.")?;
+        let resp = client.get(&url).send().await.map_err(|_| "Recherche Steam impossible (réseau ou délai dépassé).")?;
         if !resp.status().is_success() {
             return Err(format!(
                 "Steam a répondu {} (vérifie la clé API et que le profil Steam est public)",
@@ -1067,7 +1100,7 @@ pub fn run() {
             // Si la configuration choisit la sombre, elle s'applique aussi
             // immediatement au demarrage, sans flash d'une ancienne icone.
             if let Some(w) = app.get_webview_window("main") {
-                if let Err(e) = image_icone_fenetre(&config.icone_fenetre).and_then(|icon| w.set_icon(icon).map_err(|e| e.to_string())) {
+                if let Err(e) = image_icone_fenetre(seasonal_variant(&config.icone_fenetre, startup_seasonal_icon(&config, "taskbarIcon"))).and_then(|icon| w.set_icon(icon).map_err(|e| e.to_string())) {
                     let _ = data::append_error_log(&dir, &format!("[setup] icone de fenetre : {e}"));
                 }
             }
@@ -1081,7 +1114,7 @@ pub fn run() {
                 // Ne PAS paniquer si l'icône par défaut est indisponible — la
                 // barre système est une commodité, pas une fonctionnalité
                 // essentielle.
-                if let Some(icone) = image_icone_tray(&config.icone_fenetre)
+                if let Some(icone) = image_icone_tray(seasonal_variant(&config.icone_fenetre, startup_seasonal_icon(&config, "trayIcon")))
                     .ok()
                     .or_else(|| app.default_window_icon().cloned())
                 {
@@ -1165,6 +1198,7 @@ pub fn run() {
             github_updates::github_download_matches,
             github_updates::github_release_check,
             github_updates::github_release_download,
+            performance_monitor::performance_snapshot,
             native_persistence_status,
             begin_composite_operation,
             end_composite_operation,
@@ -1186,6 +1220,9 @@ pub fn run() {
             save_badges,
             log_error,
             definir_icone_fenetre,
+            sync_christmas_desktop,
+            windows_startup::windows_startup_status,
+            windows_startup::set_windows_startup,
             rawg_search,
             download_cover,
             download_steam_cover,
@@ -1203,6 +1240,7 @@ pub fn run() {
             can_resume_after_restore_error,
             quitter_apres_restauration,
             steam_store_search,
+            igdb::igdb_search,
             steamgriddb_search,
             steamgriddb_games,
             steamgriddb_artworks,

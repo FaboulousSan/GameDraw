@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "GameDraw",
-  "version": "1.0.8",
+  "version": "1.0.9",
   "identifier": "com.sensei.gamedraw",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -13,13 +13,14 @@
     "windows": [
       {
         "title": "GameDraw",
-        "width": 1000,
-        "height": 700,
+        "width": 1440,
+        "height": 900,
         "minWidth": 380,
         "minHeight": 500,
         "resizable": true,
         "center": true,
-        "decorations": false
+        "decorations": false,
+        "maximized": true
       }
     ],
     "security": {
@@ -47,6 +48,11 @@
       "icons/alternatives/GameDraw-Dark.ico",
       "icons/alternatives/GameDraw-Light.png",
       "icons/alternatives/GameDraw-Dark.png"
-    ]
+    ],
+    "windows": {
+      "nsis": {
+        "installMode": "perMachine"
+      }
+    }
   }
 }

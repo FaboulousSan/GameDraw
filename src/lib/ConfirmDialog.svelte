@@ -39,9 +39,9 @@
   .confirmation-dialog {
     position:fixed; inset:0; margin:auto; width:min(420px, calc(100vw - 24px)); max-width:none;
     max-height:calc(100dvh - 24px); overflow-y:auto; border:1px solid var(--border);
-    border-radius:20px; padding:0; background:var(--card); color:var(--text);
-    box-shadow:0 24px 64px rgba(0,0,0,.30), inset 0 1px color-mix(in srgb, var(--text) 9%, transparent);
-    background:linear-gradient(145deg, var(--studio-top,var(--card)), var(--studio-bottom,var(--card)));
+    border-radius:20px; padding:0; color:var(--text);
+    overscroll-behavior:contain; box-shadow:0 12px 28px var(--studio-shadow,#0002),0 28px 64px #0005,inset 0 1px color-mix(in srgb,var(--text) 16%,transparent);
+    background:var(--gd-material-panel,linear-gradient(145deg, var(--studio-top,var(--card)), var(--studio-bottom,var(--card))));
   }
   .confirmation-dialog[open] {
     animation:confirm-enter 190ms cubic-bezier(.2,.8,.2,1) both;
@@ -61,7 +61,7 @@
     text-align: center;
   }
 
-  .confirmation-emblem { position:relative; flex:none; display:grid; place-items:center; width:58px; height:58px; border-radius:17px; color:var(--studio-danger-ink,var(--danger)); background:linear-gradient(145deg,color-mix(in srgb,var(--danger) 11%,var(--card)),var(--card)); border:1px solid color-mix(in srgb,var(--danger) 32%,var(--border)); }
+  .confirmation-emblem { position:relative; flex:none; display:grid; place-items:center; width:58px; height:58px; border-radius:17px; color:var(--studio-danger-ink,var(--danger)); background:var(--input); border:1px solid var(--studio-outline,var(--accent)); box-shadow:inset 0 1px color-mix(in srgb,var(--text) 15%,transparent),0 4px 10px var(--studio-shadow,#0002); }
   .confirmation-ring { position:absolute; inset:3px; width:50px; height:50px; opacity:.65; pointer-events:none; animation:confirm-ring 360ms cubic-bezier(.2,.8,.2,1) both; }
   @keyframes confirm-ring { from { transform:rotate(-32deg); opacity:.15; } to { transform:none; opacity:.65; } }
   h2 { font-family:var(--font-display); font-size:1.15rem; line-height:1.2; margin:0; color:var(--studio-text,var(--text)); }
@@ -101,7 +101,8 @@
   }
 
   .annuler {
-    background: color-mix(in srgb, var(--input) 85%, transparent);
+    background: var(--input);
+    box-shadow:inset 0 1px color-mix(in srgb,var(--text) 12%,transparent);
     color: var(--studio-text, var(--text));
     border: 1px solid var(--border);
   }
@@ -110,21 +111,15 @@
     background: var(--accent);
     box-shadow: inset 0 1px color-mix(in srgb, var(--on-accent) 15%, transparent);
     color: var(--on-accent);
-    border: none;
+    border:1px solid var(--studio-outline,var(--accent));
   }
   @media (max-width:340px) { .actions { flex-direction:column; } }
-  @media (forced-colors: active) { .confirmation-dialog, .confirmation-emblem, button { border:1px solid ButtonText; } .confirmation-ring { animation:none; } }
   @media (prefers-reduced-motion: reduce) {
     .confirmation-dialog[open], .confirmation-ring { animation:none; }
     button { transition:none; }
     button:hover, button:active { transform:none; }
   }
 
-  /* T8L — focus and warning emblem remain readable on known opaque surfaces */
-  .confirmation-dialog { overscroll-behavior:contain; box-shadow:0 12px 28px var(--studio-shadow,#0002),0 28px 64px #0005,inset 0 1px color-mix(in srgb,var(--text) 16%,transparent); }
-  .confirmation-emblem { background:var(--input); border-color:var(--studio-outline,var(--accent)); box-shadow:inset 0 1px color-mix(in srgb,var(--text) 15%,transparent),0 4px 10px var(--studio-shadow,#0002); }
-  .annuler { background:var(--input); box-shadow:inset 0 1px color-mix(in srgb,var(--text) 12%,transparent); }
-  .continuer { border:1px solid var(--studio-outline,var(--accent)); }
   @media (forced-colors: active) { .confirmation-dialog[open],.confirmation-ring { animation:none; } .confirmation-dialog,.confirmation-emblem,button { box-shadow:none; border:1px solid ButtonText; } button { transition:none; } button:focus-visible { outline-color:Highlight; } }
 
 </style>

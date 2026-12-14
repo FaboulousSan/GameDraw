@@ -18,10 +18,11 @@
     let mounted = true;
     let unlisten: (() => void) | undefined;
     const reader = createWindowStateReader(() => currentWindow.isMaximized(), value => { maximized = value; },
-      error => console.warn("GameDraw : état de la fenêtre indisponible", error));
+      error => console.warn("GameDraw : état de la fenêtre indisponible", error),
+      { request: callback => window.requestAnimationFrame(callback), cancel: id => window.cancelAnimationFrame(id) });
     refresh = reader.refresh;
     refresh();
-    void currentWindow.onResized(() => void refresh()).then((stop) => {
+    void currentWindow.onResized(() => reader.refreshOnFrame()).then((stop) => {
       if (mounted) unlisten = stop;
       else stop();
     }).catch((error) => console.warn("GameDraw : suivi redimensionnement indisponible", error));

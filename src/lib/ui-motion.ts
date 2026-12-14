@@ -46,6 +46,9 @@ function finiteEntrance(node: HTMLElement, frames: Keyframe[], duration: number,
     node.addEventListener("pointerdown", stop, true);
     node.addEventListener("focusin", stop, true);
   }
+  // A visibility or accessibility change may occur during WAAPI setup.
+  onMotionChange();
+  onVisibilityChange();
   return { destroy: stop };
 }
 /** One short WAAPI entrance per group, never on a cover or native dialog. */
@@ -65,13 +68,17 @@ export function motionView(node: HTMLElement, direction = 0) {
 export function motionNavigation(node: HTMLElement) {
   const rail = node.querySelector<HTMLElement>("[data-nav-rail]");
   if (!rail) return;
+  let disposed = false;
   let previous: HTMLElement | null = null;
   let previousGeometry = "";
+  let previousRailX = "";
   const update = () => {
+    if (disposed) return;
     const active = node.querySelector<HTMLElement>("button.active");
-    if (!active || active.offsetWidth === 0 || node.clientWidth === 0) { rail.removeAttribute("data-ready"); previous = null; previousGeometry = ""; return; }
+    if (!active || active.offsetWidth === 0 || node.clientWidth === 0) { rail.removeAttribute("data-ready"); previous = null; previousGeometry = ""; previousRailX = ""; return; }
     const changed = active !== previous;
-    rail.style.setProperty("--rail-x", `${active.offsetLeft + active.offsetWidth / 2 - 14}px`);
+    const railX = `${active.offsetLeft + active.offsetWidth / 2 - 14}px`;
+    if (railX !== previousRailX) { rail.style.setProperty("--rail-x", railX); previousRailX = railX; }
     if (!rail.hasAttribute("data-ready")) rail.setAttribute("data-ready", "true");
     const left = active.offsetLeft, right = left + active.offsetWidth;
     const geometry = `${node.clientWidth}:${node.scrollWidth}:${left}:${right}`;
@@ -97,13 +104,14 @@ export function motionNavigation(node: HTMLElement) {
     node.querySelectorAll("button").forEach(button => resize?.observe(button));
   };
   const observer = new MutationObserver(records => {
+    if (disposed) return;
     if (records.some(record => record.type === "childList")) observeSizes();
     update();
   });
   observer.observe(node, { subtree: true, childList: true, attributes: true, attributeFilter: ["class"] });
   observeSizes();
   update();
-  return { destroy() { observer.disconnect(); resize?.disconnect(); rail.removeAttribute("data-ready"); } };
+  return { destroy() { if (disposed) return; disposed = true; observer.disconnect(); resize?.disconnect(); rail.removeAttribute("data-ready"); } };
 }
 
 /** T2C6: a finite satin sweep on entry into the header; no mousemove or polling. */
@@ -114,19 +122,33 @@ export function motionHeader(node: HTMLElement) {
   const media = doc.defaultView?.matchMedia?.(REDUCED);
   const forced = doc.defaultView?.matchMedia?.("(forced-colors: active)");
   let animation: Animation | undefined;
-  const stop = () => { const previous = animation; animation = undefined; if (previous) { previous.onfinish = null; previous.cancel(); } };
+  let disposed = false;
+  const detach = () => {
+    media?.removeEventListener("change", onMotion);
+    forced?.removeEventListener("change", onMotion);
+    doc.removeEventListener("visibilitychange", onVisibility);
+  };
+  const stop = () => {
+    const previous = animation; animation = undefined;
+    if (previous) { detach(); previous.onfinish = null; previous.oncancel = null; previous.cancel(); }
+  };
   const play = () => {
-    if (media?.matches || forced?.matches || doc.hidden || !layer.animate) return;
+    if (disposed || media?.matches || forced?.matches || doc.hidden || !layer.animate) return;
     if (animation?.playState === "running") return;
     stop();
     try { animation = layer.animate([
       { opacity: 0, transform: "translateX(-105%)" },
-      { opacity: .8, offset: .24 },
-      { opacity: .65, offset: .72 },
+      { opacity: .7, offset: .22 },
+      { opacity: .85, offset: .46 },
+      { opacity: .52, offset: .76 },
       { opacity: 0, transform: "translateX(105%)" },
     ], { duration: 720, easing: UI_EASING, fill: "none" }); } catch { return; }
     const active = animation;
-    active.onfinish = () => { if (animation === active) { animation = undefined; active.cancel(); } };
+    media?.addEventListener("change", onMotion);
+    forced?.addEventListener("change", onMotion);
+    doc.addEventListener("visibilitychange", onVisibility);
+    active.onfinish = () => { if (animation === active) stop(); };
+    active.oncancel = () => { if (animation === active) { animation = undefined; detach(); active.onfinish = null; active.oncancel = null; } };
   };
   const pointer = (event: PointerEvent) => { if (event.pointerType !== "touch") play(); };
   const focus = (event: FocusEvent) => {
@@ -137,8 +159,24 @@ export function motionHeader(node: HTMLElement) {
   const onVisibility = () => { if (doc.hidden) stop(); };
   node.addEventListener("pointerenter", pointer);
   node.addEventListener("focusin", focus);
-  media?.addEventListener("change", onMotion);
-  forced?.addEventListener("change", onMotion);
-  doc.addEventListener("visibilitychange", onVisibility);
-  return { destroy() { stop(); node.removeEventListener("pointerenter", pointer); node.removeEventListener("focusin", focus); media?.removeEventListener("change", onMotion); forced?.removeEventListener("change", onMotion); doc.removeEventListener("visibilitychange", onVisibility); } };
+  return { destroy() { if (disposed) return; disposed = true; stop(); node.removeEventListener("pointerenter", pointer); node.removeEventListener("focusin", focus); } };
+}
+
+/** Confirm only an acknowledged write, not a saved-state remount or category change. */
+export function saveConfirmationMotion(node: HTMLElement, state: "idle" | "saving" | "saved" | "error") {
+  let previous = state;
+  let disposed = false;
+  let active: ReturnType<typeof finiteEntrance>;
+  function update(next: typeof state) {
+    if (disposed || next === previous) return;
+    const confirmed = previous === "saving" && next === "saved";
+    previous = next;
+    active?.destroy();
+    active = undefined;
+    if (confirmed) active = finiteEntrance(node, [
+      { opacity: .65, transform: "scale(.86)" },
+      { opacity: 1, transform: "scale(1)" },
+    ], 280);
+  }
+  return { update, destroy() { if (disposed) return; disposed = true; active?.destroy(); active = undefined; } };
 }

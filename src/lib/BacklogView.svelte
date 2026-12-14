@@ -1,12 +1,14 @@
 <script lang="ts">
+  import { compileGameTitleSearch } from "./game-title-search.mjs";
+  import CollectionOrder from "./CollectionOrder.svelte";
   import LibraryPager from "./LibraryPager.svelte";
-  import { libraryPage, indexGameHistory } from "./library-page.mjs";
+  import { clampLibraryPage, libraryPage, indexGameHistory, sortedCollection, type CollectionSort } from "./library-page.mjs";
   import CoverImage from "./CoverImage.svelte";
   import { motionEntrance } from "./ui-motion";
   import { visiblePulse } from "./visible-pulse";
   import { formatStatsDate } from "./stats-presentation";
   import { gameCardMotion } from "./theme-motion.mjs";
-  import { Heart, ListChecks, Clock, CalendarDays, Eye, EyeOff, Award } from "@lucide/svelte";
+  import { Heart, ListChecks, Clock, CalendarDays, Eye, EyeOff, Award, Search, X } from "@lucide/svelte";
   import type { AppConfig, Game, GameLibrary, Historique, Platform } from "./types";
   import { formaterMinutes } from "./stats";
   import { trouverStatut } from "./statuts";
@@ -14,6 +16,8 @@
   import { tr, labelStatut } from "./i18n";
 
   let {
+    sortOrder,
+    onSortChange,
     platformId,
     platforms,
     library,
@@ -22,6 +26,8 @@
     onPlatformChange,
     onOuvrirJeu,
   }: {
+    sortOrder: CollectionSort;
+    onSortChange: (value: CollectionSort) => void;
     platformId: string | null;
     platforms: Platform[];
     library: GameLibrary | null;
@@ -39,23 +45,25 @@
   // Bibliothèque) : c'est ce qui différencie vraiment les deux vues.
   let voirTout = $state(false);
   let noteMin = $state(0);
+  let recherche = $state("");
+  let searchInput = $state<HTMLInputElement>();
+  const query = $derived(recherche.trim());
+  const matchesTitle = $derived(compileGameTitleSearch(query));
+  function clearSearch() { recherche = ""; searchInput?.focus(); }
 
-  const jeuxFiltres = $derived(
-    library
-      ? library.jeux.filter(
-          (j) => (voirTout || (j.statut !== "Termine" && j.statut !== "Abandonne")) && j.note >= noteMin
-        )
-      : []
-  );
+  const jeuxTries = $derived(library ? sortedCollection(library.jeux, config.langue, sortOrder) : []);
+  const jeuxFiltres = $derived(jeuxTries.filter(
+    (j) => (voirTout || (j.statut !== "Termine" && j.statut !== "Abandonne")) && j.note >= noteMin && (!query || matchesTitle(j.nom))
+  ));
 
   let requestedPage = $state(0);
   let pageAnchor = $state<HTMLDivElement>();
   const pageInfo = $derived(libraryPage(jeuxFiltres, requestedPage));
   const historyIndex = $derived(indexGameHistory(historique.entrees));
-  $effect(() => { void platformId; void voirTout; void noteMin; requestedPage = 0; });
+  $effect(() => { void platformId; void voirTout; void noteMin; void recherche; void sortOrder; requestedPage = 0; });
   $effect(() => { if (requestedPage !== pageInfo.page) requestedPage = pageInfo.page; });
   function goPage(index: number, fromBottom = false) {
-    requestedPage = libraryPage(jeuxFiltres, index).page;
+    requestedPage = clampLibraryPage((jeuxFiltres).length, index);
     if (fromBottom) {
       pageAnchor?.querySelector("select")?.focus({ preventScroll: true });
       pageAnchor?.scrollIntoView({ block: "start", behavior: "auto" });
@@ -85,6 +93,7 @@
 
   <div class="filtres glass">
     <div class="backlog-filter-heading"><span class="backlog-filter-icon" aria-hidden="true"><ListChecks size={19} strokeWidth={1.8} /></span><div><strong>{tr(config.langue, "Backlog", "Backlog")}</strong><span>{tr(config.langue, "Jeux correspondant aux filtres", "Games matching filters")}</span></div><span class="backlog-count">{jeuxFiltres.length}</span></div>
+    <div class="backlog-search"><Search size={16} aria-hidden="true"/><input type="search" aria-label={tr(config.langue, "Rechercher dans le backlog", "Search backlog")} placeholder={tr(config.langue, "Rechercher un jeu…", "Search for a game…")} bind:this={searchInput} bind:value={recherche}/>{#if recherche}<button class="backlog-clear" type="button" aria-label={tr(config.langue, "Effacer la recherche", "Clear search")} onclick={clearSearch}><X size={16} aria-hidden="true"/></button>{/if}</div>
     <button class="btn-voir-tout" aria-pressed={voirTout} onclick={() => (voirTout = !voirTout)}>
       {#if voirTout}<Eye size={15} strokeWidth={2.2} />{:else}<EyeOff size={15} strokeWidth={2.2} />{/if}
       {voirTout ? tr(config.langue, "Tout affiché", "Showing all") : tr(config.langue, "Terminé/Abandonné masqués", "Completed/Abandoned hidden")}
@@ -100,18 +109,30 @@
   </div>
 
   {#if jeuxFiltres.length === 0}
-    <p class="aucun-resultat">
-      {#if !voirTout && library && library.jeux.length > 0}
-        {tr(config.langue, "Rien à faire pour l’instant — tout est terminé, abandonné, ou filtré par la note.", "Nothing left for now — everything is completed, abandoned, or filtered by rating.")}
-      {:else}
-        {tr(config.langue, "Aucun jeu ne correspond à ces filtres.", "No games match these filters.")}
+    <div class="glass gd-empty-state">
+      <span class="gd-empty-emblem" aria-hidden="true"><ListChecks size={28} strokeWidth={1.8} /></span>
+      <p class="gd-empty-title" role="status">{!library || library.jeux.length === 0 ? tr(config.langue, "Backlog vide", "Empty backlog") : tr(config.langue, "Aucun résultat", "No results")}</p>
+      <p class="gd-empty-copy">
+        {#if !library || library.jeux.length === 0}
+          {tr(config.langue, "Ajoute des jeux à ta bibliothèque pour les retrouver ici.", "Add games to your library to see them here.")}
+        {:else if recherche.trim() || noteMin > 0}
+          {tr(config.langue, "Aucun jeu ne correspond à la recherche et aux filtres.", "No game matches the search and filters.")}
+        {:else if !voirTout}
+          {tr(config.langue, "Les jeux terminés et abandonnés sont masqués.", "Completed and abandoned games are hidden.")}
+        {:else}
+          {tr(config.langue, "Aucun jeu ne correspond à ces filtres.", "No games match these filters.")}
+        {/if}
+      </p>
+      {#if library && library.jeux.length > 0}
+        {#if recherche || noteMin || voirTout}<button type="button" class="gd-empty-action" onclick={() => { recherche = ""; noteMin = 0; voirTout = false; }}>{tr(config.langue, "Réinitialiser les filtres", "Reset filters")}</button>{:else}<button type="button" class="gd-empty-action" onclick={() => voirTout = true}><Eye size={16} aria-hidden="true"/>{tr(config.langue, "Afficher tous les jeux", "Show all games")}</button>{/if}
       {/if}
-    </p>
+    </div>
   {:else}
+    <CollectionOrder langue={config.langue} value={sortOrder} total={jeuxFiltres.length} onChange={onSortChange} />
     {#if pageInfo.pages > 1}
       <div bind:this={pageAnchor}><LibraryPager info={pageInfo} langue={config.langue} onPage={goPage} /></div>
     {/if}
-    <div class="grille-backlog" use:motionEntrance use:gameCardMotion use:visiblePulse>
+    <div class="grille-backlog" use:motionEntrance use:gameCardMotion use:visiblePulse={config.ledAnimation === "pulse"}>
       {#each pageInfo.items as jeu (jeu.id)}
         {@const history = historyIndex.get(jeu.id)}
         {@const tempsCumule = history?.minutes ?? 0}
@@ -149,6 +170,7 @@
               {#each jeuTags.slice(0, 3) as tag}
                 <span class="puce-tag">{tag}</span>
               {/each}
+              {#if jeuTags.length > 3}<span class="puce-tag" title={jeuTags.slice(3).join(", ")}>+{jeuTags.length - 3}</span>{/if}
             </div>
           {/if}
           {#if jeu.defis.length > 0 || dernierTirage || tempsCumule > 0 || jeu.heuresJouees}
@@ -172,7 +194,7 @@
         </button>
       {/each}
     </div>
-    {#if pageInfo.pages > 1}<LibraryPager info={pageInfo} langue={config.langue} onPage={(i) => goPage(i, true)} />{/if}
+    {#if pageInfo.pages > 1}<LibraryPager info={pageInfo} langue={config.langue} bottom onPage={(i) => goPage(i, true)} />{/if}
   {/if}
 </section>
 
@@ -190,7 +212,7 @@
   }
   .chip-plateforme {
     background: color-mix(in srgb, var(--input) 80%, transparent);
-    color: var(--muted);
+    color: var(--studio-muted,var(--muted));
     border: 1px solid var(--border);
     font-family: var(--font-display);
     font-weight: 600;
@@ -211,7 +233,7 @@
   }
 
   .filtres {
-    background: linear-gradient(155deg,var(--studio-top,var(--card)),var(--studio-bottom,var(--card)));
+    background: var(--gd-material-panel, linear-gradient(155deg,var(--studio-top,var(--card)),var(--studio-bottom,var(--card))));
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
     padding: var(--space-3);
@@ -233,7 +255,7 @@
     align-items: center;
     gap: 6px;
     background: color-mix(in srgb, var(--input) 80%, transparent);
-    color: var(--muted);
+    color: var(--studio-muted,var(--muted));
     border: 1px solid var(--border);
     font-family: var(--font-body);
     font-size: 0.8rem;
@@ -250,6 +272,13 @@
   }
 
   .btn-voir-tout[aria-pressed="true"] { color:var(--studio-ink,var(--accent)); border-color:var(--studio-outline,var(--accent)); }
+  .backlog-search { display:flex; align-items:center; gap:8px; flex:1 1 220px; min-width:0; padding:0 10px; border:1px solid var(--border); border-radius:var(--radius-sm); background:var(--input); color:var(--studio-muted,var(--muted)); }
+  .backlog-search:focus-within { outline:2px solid var(--accent); outline-offset:2px; }
+  .backlog-search input { flex:1; min-width:0; width:100%; min-height:38px; border:0; background:transparent; color:var(--text); font:inherit; outline:none; }
+  .backlog-search input::-webkit-search-cancel-button { display:none; }
+  .backlog-clear { display:grid; place-items:center; min-width:30px; min-height:30px; border:1px solid var(--border); border-radius:6px; background:var(--card); color:var(--text); cursor:pointer; }
+  .backlog-clear:focus-visible { outline:2px solid var(--accent); }
+  @media (forced-colors:active) { .backlog-search,.backlog-clear { border-color:ButtonText; } .backlog-search:focus-within,.backlog-clear:focus-visible { outline-color:Highlight; } }
   .filtre-note {
     display: flex;
     flex-wrap:wrap;
@@ -269,12 +298,6 @@
   .etoile-filtre:hover,.etoile-filtre[aria-pressed="true"] { background:var(--input); border-color:var(--studio-outline,var(--accent)); }
   @media (prefers-reduced-motion:reduce) { .chip-plateforme,.chip-plateforme:hover,.etoile-filtre { transform:none; transition:none; } }
   @media (forced-colors:active) { .badge-statut.pulse::after { display:none; } .chip-plateforme.active,.btn-voir-tout[aria-pressed="true"],.etoile-filtre[aria-pressed="true"] { outline:2px solid Highlight; } }
-  .aucun-resultat {
-    color: var(--muted);
-    text-align: center;
-    font-size: 0.9rem;
-  }
-
   .grille-backlog {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(min(100%, 160px), 1fr));
@@ -291,8 +314,8 @@
     cursor: pointer;
     border-radius: 12px;
     border: 1px solid var(--border);
-    background: linear-gradient(155deg, var(--studio-top, var(--card)), var(--studio-bottom, var(--card)));
-    box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 14%, transparent), inset 0 -2px 0 color-mix(in srgb, var(--border) 28%, transparent), 0 2px 4px var(--studio-shadow, transparent), 0 5px 12px var(--studio-shadow, transparent);
+    background: var(--gd-material-panel, linear-gradient(155deg, var(--studio-top, var(--card)), var(--studio-bottom, var(--card))));
+    box-shadow: var(--gd-material-depth, inset 0 1px 0 color-mix(in srgb, var(--text) 14%, transparent), inset 0 -2px 0 color-mix(in srgb, var(--border) 28%, transparent), 0 2px 4px var(--studio-shadow, transparent), 0 5px 12px var(--studio-shadow, transparent));
     transition: transform 160ms var(--ui-ease), border-color 160ms ease;
   }
   @media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) and (forced-colors: none) {
@@ -432,9 +455,11 @@
     font-size: 0.68rem;
   }
   .meta-item.complet {
-    color: var(--success);
+    color: var(--studio-success-ink,var(--success));
   }
 
+  /* A08: align large-screen card density with library, keep bounded pages. */
+  @media (min-width:1600px) { .grille-backlog { grid-template-columns:repeat(auto-fill,minmax(min(100%,180px),1fr)); } }
   /* T8K — inset crystal frame and satin metadata, independent of bitmap. */
   .cover-backlog::after { content:""; position:absolute; inset:0; border-radius:inherit; pointer-events:none; box-shadow:inset 0 0 0 1px color-mix(in srgb, var(--studio-outline,var(--accent)) 40%,transparent), inset 0 1px 0 #ffffff26; }
   .statut-backlog { width:fit-content; max-width:100%; min-width:0; padding:3px 6px; border:1px solid var(--border); border-radius:7px; background:var(--input); color:var(--studio-text,var(--text)); line-height:1.35; }

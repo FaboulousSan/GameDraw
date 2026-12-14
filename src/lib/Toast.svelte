@@ -19,7 +19,8 @@
 </script>
 
 <div class="toast" class:succes={type === "succes"} class:warning={type === "warning"} transition:fly={{ y: 10, duration: motionDuration(220) }} role="status" aria-live={type === "warning" ? "assertive" : "polite"} aria-atomic="true"
-  onpointerenter={() => onPause("pointer", true)} onpointerleave={() => onPause("pointer", false)}
+  onpointerenter={(event) => { if (event.pointerType === "mouse") onPause("pointer", true); }} onpointerleave={(event) => { if (event.pointerType === "mouse") onPause("pointer", false); }}
+  onpointercancel={(event) => { if (event.pointerType === "mouse") onPause("pointer", false); }}
   onfocusin={() => onPause("focus", true)} onfocusout={(event) => {
     if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) onPause("focus", false);
   }}>
@@ -101,5 +102,15 @@
   @media (hover:hover) and (pointer:fine) { .close:hover { border-color:var(--studio-outline,var(--accent)); color:var(--studio-text,var(--text)); } }
   @media (prefers-reduced-motion:reduce),(forced-colors:active) { .toast { transform:none !important; opacity:1 !important; } .toast::after,.toast-icon { animation:none; } .close { transition:none; } }
   @media (forced-colors:active) { .toast,.toast.warning,.toast.succes { background:Canvas; color:CanvasText; border-color:CanvasText; box-shadow:none; } .toast::before { background:Highlight; opacity:1; } .toast::after { display:none; } .toast .toast-icon,.toast.warning .toast-icon,.toast.succes .toast-icon,.close { background:Canvas; color:CanvasText; border-color:CanvasText; box-shadow:none; } .close:focus-visible { outline-color:Highlight; } }
+
+  /* A10 — static notification materials, independent from surrounding view. */
+  @media (forced-colors:none) {
+    .toast {
+      background:var(--gd-material-panel,linear-gradient(145deg, var(--studio-top,color-mix(in srgb, var(--text) 5%, var(--card))), var(--studio-bottom,var(--card)) 75%));
+      box-shadow:var(--gd-material-depth,inset 0 1px color-mix(in srgb,var(--text) 13%,transparent),inset 0 -1px color-mix(in srgb,var(--text) 7%,transparent),0 5px 12px var(--studio-shadow,rgba(0,0,0,.2)),0 14px 32px var(--studio-shadow,rgba(0,0,0,.2)));
+    }
+  }
+  .toast .close { position:sticky; top:0; }
+  @media (max-width:380px) { .toast { max-width:calc(100vw - 16px); right:8px; bottom:8px; max-height:calc(100dvh - 16px); } }
 
 </style>

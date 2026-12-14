@@ -7,7 +7,8 @@ export function createCloseGuard({ busy, inspect, sessionActive, confirm, finish
     if (busy()) { blocked('busy'); return false; }
     running = true;
     try {
-      const state = inspect();
+      const observed = inspect();
+      const state = { ...observed, failedSaves: [...observed.failedSaves] };
       if (state.pending) { blocked('busy'); return false; }
       const recovery = state.sealed || state.failedSaves.length > 0;
       const session = sessionActive();
@@ -16,6 +17,12 @@ export function createCloseGuard({ busy, inspect, sessionActive, confirm, finish
         quit = true;
       }
       if (busy()) { blocked('busy'); return false; }
+      // Consent covers only the risks visible when the dialog was opened.
+      // Keep the final native/queue reservation as the authoritative guard.
+      const latest = inspect();
+      if (latest.pending || (latest.sealed && !state.sealed) ||
+          latest.failedSaves.some(key => !state.failedSaves.includes(key)) ||
+          (!session && sessionActive())) { blocked('busy'); return false; }
       await finish(quit, state.failedSaves, state.sealed);
       return true;
     } catch (error) { blocked('error', error); return false; }

@@ -2,6 +2,47 @@
 use std::path::Path;
 pub const MAX_COVER_BYTES: usize = 15 * 1024 * 1024;
 
+/// Bound the actual read, including files that grow after metadata is queried.
+fn read_cover_with_limit(reader: impl std::io::Read, size_hint: usize) -> Result<Vec<u8>, String> {
+    use std::io::Read as _;
+    if size_hint > MAX_COVER_BYTES {
+        return Err("Image trop volumineuse (limite 15 Mio).".into());
+    }
+    let mut bytes = Vec::with_capacity(size_hint);
+    reader.take(MAX_COVER_BYTES as u64 + 1).read_to_end(&mut bytes)
+        .map_err(|e| format!("Lecture jaquette: {e}"))?;
+    if bytes.len() > MAX_COVER_BYTES {
+        return Err("Image trop volumineuse (limite 15 Mio).".into());
+    }
+    Ok(bytes)
+}
+
+pub fn read_bounded_cover(path: &Path) -> Result<Vec<u8>, String> {
+    let before = std::fs::metadata(path).map_err(|e| format!("Fichier inaccessible: {e}"))?;
+    if !before.is_file() || before.len() > MAX_COVER_BYTES as u64 {
+        return Err("Jaquette non régulière ou trop volumineuse (limite 15 Mio).".into());
+    }
+    let file = std::fs::File::open(path).map_err(|e| format!("Lecture jaquette: {e}"))?;
+    let metadata = file.metadata().map_err(|e| format!("Fichier inaccessible: {e}"))?;
+    if !metadata.is_file() || metadata.len() > MAX_COVER_BYTES as u64 {
+        return Err("Jaquette non régulière ou trop volumineuse (limite 15 Mio).".into());
+    }
+    read_cover_with_limit(file, metadata.len() as usize)
+}
+
+/// Encode directly in the returned string, without an intermediate Base64 string.
+pub fn cover_data_url(bytes: &[u8], mime: &str) -> String {
+    use base64::Engine as _;
+    let encoded_len = bytes.len().div_ceil(3) * 4;
+    let mut url = String::with_capacity(5 + mime.len() + 8 + encoded_len);
+    url.push_str("data:");
+    url.push_str(mime);
+    url.push_str(";base64,");
+    base64::engine::general_purpose::STANDARD.encode_string(bytes, &mut url);
+    url
+}
+
+
 pub fn format_image(bytes: &[u8]) -> Result<(&'static str, &'static str), String> {
     if bytes.len() > MAX_COVER_BYTES { return Err("Image trop volumineuse (limite 15 Mio).".into()); }
     if bytes.len() < 16 { return Err("Image vide, tronquée ou illisible.".into()); }
@@ -15,7 +56,7 @@ pub fn format_image(bytes: &[u8]) -> Result<(&'static str, &'static str), String
     if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
         return Ok(("gif", "image/gif"));
     }
-    Err("Le fichier reçu n'est pas une image JPEG, PNG, WEBP ou GIF valide (page HTML/API refusée).".into())
+    Err("Le lien ne fournit pas une image JPG/JPEG, PNG, WEBP ou GIF reconnue. Copie l’adresse de l’image (pas de la page), ou importe le fichier local.".into())
 }
 
 pub fn safe_id(id: &str) -> Result<&str, String> {
@@ -83,6 +124,24 @@ fn store_image(images: &Path, game_id: &str, bytes: &[u8]) -> Result<String, Str
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn bounded_cover_read_accepts_limit_and_rejects_growth() {
+        use std::io::{repeat, Read};
+        assert_eq!(read_cover_with_limit(repeat(42).take(MAX_COVER_BYTES as u64), 0).unwrap().len(), MAX_COVER_BYTES);
+        assert!(read_cover_with_limit(repeat(42).take(MAX_COVER_BYTES as u64 + 1), 0).is_err());
+        assert!(read_cover_with_limit(std::io::empty(), MAX_COVER_BYTES + 1).is_err());
+    }
+    #[test]
+    fn cover_data_url_matches_legacy_encoding() {
+        use base64::Engine as _;
+        for (prefix, mime) in [(b"\x89PNG\r\n\x1a\n".as_slice(), "image/png"), (b"GIF89a".as_slice(), "image/gif"), (b"\xff\xd8\xff".as_slice(), "image/jpeg"), (b"RIFF0000WEBP".as_slice(), "image/webp")] {
+            for size in [16, 17, 18, 19, 4096] {
+                let mut bytes = prefix.to_vec(); bytes.resize(size, 42);
+                assert_eq!(format_image(&bytes).unwrap().1, mime);
+                assert_eq!(cover_data_url(&bytes, mime), format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(&bytes)));
+            }
+        }
+    }
     #[test] fn refuse_html_et_donnees_vides() {
         assert!(format_image(b"<html>Unauthorized 401</html>").is_err());
         assert!(format_image(&[]).is_err());

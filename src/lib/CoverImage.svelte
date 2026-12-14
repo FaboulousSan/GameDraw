@@ -3,14 +3,16 @@
   import { api } from "./api";
   import { classifyCoverSource } from "./cover-source";
 
-  let { path, alt, variant = "card" }: {
+  let { path, alt, variant = "card", ambient = true }: {
     path: string | null;
     alt: string;
     variant?: "card" | "detail" | "result" | "preview";
+    ambient?: boolean;
   } = $props();
   // Associer les états au chemin courant : un téléchargement asynchrone d'une
   // ancienne jaquette ne doit jamais remplacer/masquer la suivante.
   let coverRequest: AbortController | null = null;
+  let fallbackPending: AbortController | null = null;
   let failedSource = $state<string | null>(null);
   let fallback = $state<{ source: string; url: string } | null>(null);
   let fallbackTriedFor = $state<string | null>(null);
@@ -46,19 +48,26 @@
   async function handleError(event: Event) {
     const requestedPath = path;
     const request = coverRequest;
-    const failingUrl = (event.currentTarget as HTMLImageElement | null)?.getAttribute("src");
+    const image = event.currentTarget as HTMLImageElement | null;
+    const failingUrl = image?.getAttribute("src");
     // Les événements load/error arrivent parfois après un changement rapide de jeu.
-    if (!request || request.signal.aborted || !requestedPath || failingUrl !== src) return;
+    if (!request || request.signal.aborted || !requestedPath || !image?.isConnected || failingUrl !== src) return;
+    // Une seconde erreur du même chargement ne doit pas masquer le secours en cours.
+    if (fallbackPending === request) return;
     const requestedCover = classifyCoverSource(requestedPath);
     if (requestedCover.kind === "local" && fallbackTriedFor !== requestedPath) {
       fallbackTriedFor = requestedPath;
+      fallbackPending = request;
       try {
         // Secours natif : uniquement un fichier GameDraw autorisé côté Rust.
         const url = await api.readCoverDataUrl(requestedCover.value, request.signal);
+        if (typeof url !== "string" || !/^data:image\/(?:png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/]/i.test(url)) throw new Error("Invalid cover fallback");
         if (!request.signal.aborted && path === requestedPath) fallback = { source: requestedPath, url };
         return;
       } catch {
         // Ancien fichier supprimé/invalide : laisser apparaître le placeholder.
+      } finally {
+        if (fallbackPending === request) fallbackPending = null;
       }
     }
     if (!request.signal.aborted && path === requestedPath) failedSource = requestedPath;
@@ -67,13 +76,15 @@
 </script>
 
 {#if src && !failed}
-  <span class="gamedraw-cover-frame" class:card={variant === "card"} class:result={variant === "result"} class:preview={variant === "preview"} class:detail={variant === "detail"}>
+  <span class="gamedraw-cover-frame" class:card={variant === "card"} class:result={variant === "result"} class:preview={variant === "preview"} class:detail={variant === "detail"} class:static-matte={!ambient}>
     <!-- Remplissage visuel purement décoratif : seule cette copie est floutée/recadrée.
          L'image originale au premier plan reste TOUJOURS intégralement visible. -->
-    {#if variant === "detail" || variant === "result"}
+    {#if ambient && (variant === "detail" || variant === "result")}
       <img class="gamedraw-cover-ambient" src={src} alt="" aria-hidden="true" decoding="async" loading="lazy" referrerpolicy="no-referrer" />
     {/if}
+    {#key src}
     <img class="gamedraw-cover-image" class:result={variant === "result"} class:preview={variant === "preview"} class:detail={variant === "detail"} src={src} alt={alt} loading={variant === "detail" || variant === "preview" ? "eager" : "lazy"} decoding="async" referrerpolicy="no-referrer" onerror={handleError} />
+    {/key}
   </span>
 {:else}
   <span class="gamedraw-cover-placeholder" class:detail={variant === "detail"} class:preview={variant === "preview"} role="img" aria-label={alt} title={path ? "Jaquette indisponible — sélectionne une autre image" : alt}>
@@ -108,6 +119,8 @@
     height: auto;
     aspect-ratio: auto;
   }
+  /* A08: material-based details need no second filtered bitmap. */
+  .gamedraw-cover-frame.detail.static-matte { background:var(--gd-material-panel, var(--input)); }
   /* Grids use a satin matte rather than a second decoded/filtered image. */
   .gamedraw-cover-frame.card {
     background: radial-gradient(ellipse at 50% 0%, color-mix(in srgb, var(--accent) 12%, transparent), transparent 70%), linear-gradient(155deg, var(--studio-top, var(--card)), var(--input) 58%, var(--studio-bottom, var(--card)));

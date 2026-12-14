@@ -6,9 +6,10 @@
   import { tr } from "./i18n";
   import type { AppConfig } from "./types";
 
-  let { config, onClose, onImport }: {
+  let { config, onClose, onImport, onSwitchToList }: {
     config: AppConfig;
     onClose: () => void;
+    onSwitchToList?: () => void;
     onImport: (id: PackInclusId) => Promise<{ ajoutes: number; ignores: number }>;
   } = $props();
   let choisi = $state<PackInclusId>("tous");
@@ -49,6 +50,7 @@
         <small>{tr(config.langue, "Tes jeux existants n'ont pas été modifiés. Les nouveaux jeux sont disponibles dans leurs bibliothèques respectives.", "Your existing games were not modified. New games are in their respective libraries.")}</small>
       </div>
     {:else}
+      {#if onSwitchToList}<button type="button" class="secondaire-liste" disabled={enCours} onclick={onSwitchToList}>{tr(config.langue, "Importer mon fichier TXT / CSV", "Import my TXT / CSV file")}</button>{/if}
       <div class="choix-liste" role="group" aria-label={tr(config.langue, "Choisir une liste", "Choose a list")}>
         {#each disponibles as pack (pack.id)}
           <button class:actif={choisi === pack.id} aria-pressed={choisi === pack.id} disabled={enCours} onclick={() => { if (!enCours) choisi = pack.id; }}>
@@ -92,7 +94,7 @@
   footer { display:flex; justify-content:flex-end; gap:10px; flex-wrap:wrap; }
   footer button { border-radius:10px; padding:10px 14px; font-family:var(--font-body); cursor:pointer; font-weight:600; }
   .principal-liste { background:var(--accent); border:1px solid var(--accent); color:var(--on-accent); display:flex; gap:8px; align-items:center; }
-  .secondaire-liste { background:var(--input); color:var(--text); border:1px solid var(--border); }
+  .secondaire-liste { padding:10px 14px; border-radius:10px; background:var(--input); color:var(--text); border:1px solid var(--border); }
   footer button:disabled { opacity:.5; cursor:wait; }
   .bilan-liste { display:grid; justify-items:center; gap:8px; text-align:center; padding:20px 12px; color:var(--success); }
   .bilan-liste span { color:var(--text); }

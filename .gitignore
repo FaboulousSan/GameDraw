@@ -32,3 +32,13 @@ data/
 .DS_Store
 Thumbs.db
 src-tauri/gen/
+
+# Private signing material and local QA
+*.key
+*.pem
+*.pfx
+*.p12
+*.private
+*.priv
+QA-LOCAL-ONLY/
+runtime-qa/

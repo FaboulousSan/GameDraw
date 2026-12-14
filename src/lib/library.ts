@@ -1,5 +1,6 @@
 import type { Defi, Game, GameLibrary, StatutDefinition, StatutJeu } from "./types";
 import { STATUTS_PAR_DEFAUT } from "./types";
+import { steamGridArtworkId } from "./steamgriddb-search";
 
 // CRUD de bibliothèque en fonctions PURES (non-mutantes), même esprit que
 // draw.ts — testable sans Tauri, l'appelant persiste via api.saveGames().
@@ -62,14 +63,29 @@ export function supprimerPlusieursJeux(library: GameLibrary, gameIds: string[]):
 }
 
 export function modifierJeu(library: GameLibrary, gameId: string, patch: Partial<Game>): GameLibrary {
-  return { ...library, jeux: library.jeux.map((j) => (j.id === gameId ? { ...j, ...patch } : j)) };
+  return { ...library, jeux: library.jeux.map((j) => {
+    if (j.id !== gameId) return j;
+    const next = { ...j, ...patch };
+    // Any explicit cover replacement (even at the same local filename) invalidates
+    // old provenance unless this operation supplies a validated artwork ID.
+    if (Object.hasOwn(patch, "cover")) {
+      const id = next.cover ? steamGridArtworkId(patch.steamGridArtworkId) : undefined;
+      if (id) next.steamGridArtworkId = id;
+      else delete next.steamGridArtworkId;
+    } else if (Object.hasOwn(patch, "steamGridArtworkId")) {
+      // A standalone metadata patch must not relabel an existing image.
+      if (j.steamGridArtworkId !== undefined) next.steamGridArtworkId = j.steamGridArtworkId;
+      else delete next.steamGridArtworkId;
+    }
+    return next;
+  }) };
 }
 
 /** Opération groupée immuable. Les identifiants hors bibliothèque sont ignorés. */
 export function modifierPlusieursJeux(library: GameLibrary, ids: readonly string[], patch: Partial<Game>): GameLibrary {
   const cible = new Set(ids);
   // Les champs d'identité ne doivent jamais être partagés/écrasés par une action groupée.
-  const { id: _id, nom: _nom, ...modifications } = patch;
+  const { id: _id, nom: _nom, cover: _cover, steamAppId: _steamAppId, steamGridArtworkId: _steamGridArtworkId, ...modifications } = patch;
   return { ...library, jeux: library.jeux.map((j) => cible.has(j.id) ? { ...j, ...modifications } : j) };
 }
 

@@ -61,16 +61,23 @@ export function drawFromLibrary(library: GameLibrary, eviterRepetitions = true):
  * résultat réel (qui sera ajouté en dernier par l'animation elle-même).
  */
 export function sampleNames(library: GameLibrary, count: number, excludeId?: string): string[] {
-  const candidats = library.jeux.filter((j) => j.id !== excludeId).map((j) => j.nom);
-  // Fisher-Yates partiel
-  const arr = [...candidats];
-  for (let i = arr.length - 1; i > 0; i--) {
-    const k = Math.floor(Math.random() * (i + 1));
-    [arr[i], arr[k]] = [arr[k], arr[i]];
+  if (!Number.isFinite(count) || count < 1) return [];
+  const target = Math.floor(count);
+  const candidats: string[] = [];
+  for (const jeu of library.jeux) {
+    if (jeu.id !== excludeId) candidats.push(jeu.nom);
   }
-  const sample = arr.slice(0, count);
-  // Si la bibliothèque est plus petite que count, on répète pour remplir
-  while (sample.length < count && candidats.length > 0) {
+  const unique = Math.min(target, candidats.length);
+  // Partial Fisher-Yates: only the prefix used by the animation needs mixing.
+  for (let i = 0; i < unique && i < candidats.length - 1; i++) {
+    const k = i + Math.floor(Math.random() * (candidats.length - i));
+    const name = candidats[i];
+    candidats[i] = candidats[k];
+    candidats[k] = name;
+  }
+  const sample = candidats.slice(0, unique);
+  // Repetition is uniform over the same candidates if fewer than requested.
+  while (sample.length < target && candidats.length > 0) {
     sample.push(candidats[Math.floor(Math.random() * candidats.length)]);
   }
   return sample;
@@ -108,10 +115,22 @@ export function filtresActifs(f: FiltresTirage): boolean {
  * GameLibrary (jamais de mutation) dont `jeux` est le sous-ensemble retenu. */
 export function appliquerFiltres(library: GameLibrary, f: FiltresTirage): GameLibrary {
   if (!filtresActifs(f)) return library;
+  return { ...library, jeux: library.jeux.filter(predicatFiltres(f)) };
+}
 
+/** Same selection rules for count and draw, without allocating a result array for counts. */
+export function compterFiltres(library: GameLibrary, f: FiltresTirage): number {
+  if (!filtresActifs(f)) return library.jeux.length;
+  const match = predicatFiltres(f);
+  let count = 0;
+  for (const jeu of library.jeux) if (match(jeu)) count++;
+  return count;
+}
+
+function predicatFiltres(f: FiltresTirage): (j: Game) => boolean {
   const tagsRecherches = f.tags.map((t) => t.trim().toLowerCase()).filter(Boolean);
 
-  const jeux = library.jeux.filter((j) => {
+  return (j) => {
     if (f.exclureTermines && (j.statut === "Termine" || j.statut === "Abandonne")) return false;
     if (f.seulementEnvie && !j.envieDeFaire) return false;
     if (f.statuts.length > 0 && !f.statuts.includes(j.statut)) return false;
@@ -120,9 +139,19 @@ export function appliquerFiltres(library: GameLibrary, f: FiltresTirage): GameLi
       if (!tagsRecherches.some((t) => tagsDuJeu.includes(t))) return false;
     }
     return true;
-  });
+  };
+}
 
-  return { ...library, jeux };
+/** Home summary: one pass, no temporary arrays or persistent cache. */
+export function compterRecap(jeux: readonly Game[]) {
+  let enCours = 0, termines = 0, restants = 0;
+  for (const jeu of jeux) {
+    const statut = jeu.statut;
+    if (statut === "EnCours") enCours++;
+    else if (statut === "Termine") termines++;
+    if (!jeu.dejaFait) restants++;
+  }
+  return { enCours, termines, restants };
 }
 
 // --- Tirage multiple (v24) ---------------------------------------------------

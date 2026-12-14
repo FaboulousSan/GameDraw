@@ -20,7 +20,16 @@ export function createCoverReadPool(read, limit = 2) {
       if (active >= limit) break;
       if (job.started || !job.consumers.size) continue;
       job.started = true; active++;
-      Promise.resolve().then(() => read(job.path)).then(
+      Promise.resolve().then(() => {
+        // A consumer may abort after reserving a slot but before dispatching IPC.
+        if (!job.consumers.size) {
+          // Detach before rejecting: a new consumer can arrive in the microtask
+          // gap before settle(). It must not join an already abandoned job.
+          if (jobs.get(job.path) === job) jobs.delete(job.path);
+          throw abortError();
+        }
+        return read(job.path);
+      }).then(
         value => settle(job, null, value),
         error => settle(job, error || new Error('Cover read failed')),
       );

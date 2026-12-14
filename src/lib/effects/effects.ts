@@ -1,4 +1,4 @@
-import { runParticles, accentColor, themePalette, cssVar, ralentiDepuisDuree, type Particle } from "./engine";
+import { runRevealParticles as runParticles, accentColor, themePalette, cssVar, ralentiDepuisDuree, normalizeFxProfile, type Particle } from "./engine";
 
 export type RevealEffectName =
   | "confettis" | "feuxArtifice" | "etincelles" | "eclairOrage" | "sakura"
@@ -9,7 +9,8 @@ export type RevealEffectName =
   | "supernova" | "matrice" | "bulleSavon" | "poussiereEtoiles"
   | "feuilleMorte" | "aurore" | "kaleidoscope" | "impulsion"
   | "trouNoir" | "eclatPrisme" | "nueeInsectes" | "vortexEncre" | "grelons" | "braises"
-  | "feuArtificeMulti" | "ondeGravite" | "confettisCanon" | "meteores" | "bullesIrisees" | "eclairsChaine";
+  | "feuArtificeMulti" | "ondeGravite" | "confettisCanon" | "meteores" | "bullesIrisees" | "eclairsChaine"
+  | "pereNoel" | "cadeauxNoel" | "noel";
 
 export const REVEAL_EFFECT_LABELS: Record<RevealEffectName, string> = {
   confettis: "Confettis", feuxArtifice: "Feux d'artifice", etincelles: "Étincelles",
@@ -27,9 +28,10 @@ export const REVEAL_EFFECT_LABELS: Record<RevealEffectName, string> = {
   feuArtificeMulti: "Bouquet final", ondeGravite: "Onde gravitationnelle",
   confettisCanon: "Canons à confettis", meteores: "Pluie de météores",
   bullesIrisees: "Bulles irisées", eclairsChaine: "Éclairs en chaîne",
+  pereNoel: "Père Noël", cadeauxNoel: "Cadeaux de Noël", noel: "Noël — neige, Père Noël et cadeaux",
 };
 
-// Même logique que les animations : 42 effets à plat sont impossibles à
+// Même logique que les animations : les effets à plat sont impossibles à
 // parcourir, groupés par ambiance ils deviennent choisissables.
 export const EFFECT_FAMILLES: { titre: string; effets: RevealEffectName[] }[] = [
   { titre: "🎉 Fête", effets: ["confettis", "confettisCanon", "feuxArtifice", "feuArtificeMulti", "etincelles", "coeurs"] },
@@ -38,6 +40,7 @@ export const EFFECT_FAMILLES: { titre: string; effets: RevealEffectName[] }[] = 
   { titre: "🍃 Nature", effets: ["sakura", "neige", "grelons", "automne", "printemps", "vent", "pluie", "feuilleMorte"] },
   { titre: "💧 Fluides", effets: ["bulles", "bullesIrisees", "bulleSavon", "encreDispersee", "vortexEncre", "fumee", "braises"] },
   { titre: "🎨 Abstrait", effets: ["arcEnCiel", "eclatPrisme", "kaleidoscope", "spirale", "vagueOnde", "pixelExplosion", "matrice", "eclatsDeVerre", "nueeInsectes"] },
+  { titre: "🎄 Noël", effets: ["pereNoel", "cadeauxNoel", "noel"] },
 ];
 
 export const REVEAL_EFFECT_ORDER: RevealEffectName[] = [
@@ -47,9 +50,12 @@ export const REVEAL_EFFECT_ORDER: RevealEffectName[] = [
   "supernova", "matrice", "bulleSavon", "poussiereEtoiles", "feuilleMorte", "aurore", "kaleidoscope", "impulsion",
   "trouNoir", "eclatPrisme", "nueeInsectes", "vortexEncre", "grelons", "braises",
   "feuArtificeMulti", "ondeGravite", "confettisCanon", "meteores", "bullesIrisees", "eclairsChaine",
+  "pereNoel", "cadeauxNoel", "noel",
 ];
 
 function confettis(canvas: HTMLCanvasElement, dureeMs?: number) {
+  const profile = normalizeFxProfile(canvas.dataset.gdFxProfile);
+  const polished = profile === "premium" || profile === "ultra";
   const cols = themePalette();
   return runParticles(canvas, (w, h) =>
     Array.from({ length: 130 }, () => {
@@ -62,7 +68,15 @@ function confettis(canvas: HTMLCanvasElement, dureeMs?: number) {
         p.x += p.vx; p.y += p.vy; p.vy += 0.16; p.rot += p.vr; p.life -= 0.011;
         ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.rot); ctx.globalAlpha = Math.max(p.life, 0);
         ctx.shadowColor = p.color; ctx.shadowBlur = 5;
-        ctx.fillStyle = p.color; ctx.fillRect(-p.w / 2, -p.h / 2, p.w, p.h); ctx.restore();
+        ctx.fillStyle = p.color;
+        if (polished) {
+          // One fill, faceted ribbon silhouette; no extra stroke or particle.
+          ctx.beginPath(); ctx.moveTo(-p.w / 2, -p.h / 2);
+          ctx.lineTo(p.w * 0.3, -p.h / 2); ctx.lineTo(p.w / 2, 0);
+          ctx.lineTo(p.w / 2, p.h / 2); ctx.lineTo(-p.w * 0.3, p.h / 2);
+          ctx.lineTo(-p.w / 2, 0); ctx.closePath(); ctx.fill();
+        } else { ctx.fillRect(-p.w / 2, -p.h / 2, p.w, p.h); }
+        ctx.restore();
       };
       return p as Particle;
     })
@@ -103,6 +117,7 @@ function feuxArtifice(canvas: HTMLCanvasElement, dureeMs?: number) {
 }
 
 function etincelles(canvas: HTMLCanvasElement, dureeMs?: number) {
+  const accent = accentColor();
   return runParticles(canvas, (w, h) =>
     Array.from({ length: 38 }, () => {
       const angle = Math.random() * Math.PI * 2, speed = 5 + Math.random() * 5.5;
@@ -110,8 +125,8 @@ function etincelles(canvas: HTMLCanvasElement, dureeMs?: number) {
       p.update = (ctx: CanvasRenderingContext2D) => {
         p.x += p.vx; p.y += p.vy; p.vx *= 0.92; p.vy *= 0.92; p.life -= 0.045;
         ctx.save(); ctx.globalAlpha = Math.max(p.life, 0);
-        ctx.shadowColor = accentColor(); ctx.shadowBlur = 8;
-        ctx.strokeStyle = accentColor(); ctx.lineWidth = 2.2; ctx.lineCap = "round";
+        ctx.shadowColor = accent; ctx.shadowBlur = 8;
+        ctx.strokeStyle = accent; ctx.lineWidth = 2.2; ctx.lineCap = "round";
         ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(p.x - p.vx * 1.8, p.y - p.vy * 1.8); ctx.stroke();
         ctx.restore();
       };
@@ -121,6 +136,7 @@ function etincelles(canvas: HTMLCanvasElement, dureeMs?: number) {
 }
 
 function eclairOrage(canvas: HTMLCanvasElement, dureeMs?: number) {
+  const accent = accentColor();
   return runParticles(canvas, (w, h) => {
     const flash: Particle = {
       life: 1,
@@ -138,8 +154,8 @@ function eclairOrage(canvas: HTMLCanvasElement, dureeMs?: number) {
         life: 1,
         update(ctx) {
           ctx.save(); ctx.globalAlpha = Math.max(this.life, 0);
-          ctx.shadowColor = accentColor(); ctx.shadowBlur = 14;
-          ctx.strokeStyle = accentColor(); ctx.lineWidth = 3;
+          ctx.shadowColor = accent; ctx.shadowBlur = 14;
+          ctx.strokeStyle = accent; ctx.lineWidth = 3;
           ctx.beginPath(); pts.forEach(([x, y], i) => (i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y))); ctx.stroke();
           ctx.restore();
           this.life -= 0.045;
@@ -150,26 +166,57 @@ function eclairOrage(canvas: HTMLCanvasElement, dureeMs?: number) {
   }, {}, ralentiDepuisDuree(dureeMs));
 }
 
+// Shared analytic trajectory for long falling petals/leaves. Keep the visual
+// shapes in their recipes; only the timing and position calculation change.
+function fallingNaturePose(progress: number, x0: number, y0: number, w: number, h: number, phase: number, exit: number, drift: number) {
+  const t = Math.min(1, progress / exit);
+  return {
+    x: Math.max(-12, Math.min(w + 12, x0 + (Math.sin(phase + t * 7) - Math.sin(phase)) * drift)),
+    y: y0 + (h + 20 - y0) * t,
+    alpha: .85 * Math.max(0, Math.min(1, (exit - progress) / .16)),
+  };
+}
+
 function sakura(canvas: HTMLCanvasElement, dureeMs?: number) {
+  const profile = normalizeFxProfile(canvas.dataset.gdFxProfile);
+  const polished = profile === "premium" || profile === "ultra";
+  const duration = natureDurationMs(dureeMs);
   return runParticles(canvas, (w, h) =>
     Array.from({ length: 40 }, () => {
-      const p: any = {
-        x: Math.random() * w, y: -20 - Math.random() * h * 0.5, vy: 0.6 + Math.random() * 0.8,
-        sway: Math.random() * Math.PI * 2, swaySpeed: 0.02 + Math.random() * 0.02, life: 1, rot: Math.random() * Math.PI * 2,
-      };
-      p.update = (ctx: CanvasRenderingContext2D) => {
-        p.sway += p.swaySpeed; p.x += Math.sin(p.sway) * 1.2; p.y += p.vy; p.rot += Math.sin(p.sway) * 0.05;
-        if (p.y > h + 20) p.life = 0;
-        ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.rot); ctx.fillStyle = "#f9a8d4"; ctx.globalAlpha = 0.85;
-        ctx.beginPath(); ctx.moveTo(0, -5); ctx.quadraticCurveTo(5, 0, 0, 6); ctx.quadraticCurveTo(-5, 0, 0, -5); ctx.fill();
+      const x0 = Math.random() * w, y0 = (-.3 + Math.random() * .75) * h;
+      const phase = Math.random() * Math.PI * 2, rot = Math.random() * Math.PI * 2;
+      const exit = .78 + Math.random() * .22;
+      const drift = Math.min(24, w * .07) * (.6 + Math.random() * .4);
+        const color = "#f9a8d4";
+      const p: Particle = { life: 1, update(ctx, elapsedMs) {
+        const progress = Math.min(1, elapsedMs / duration);
+        if (progress >= 1) { p.life = 0; return; }
+        if (progress >= exit) return;
+        const t = progress / exit;
+        const pose = fallingNaturePose(progress, x0, y0, w, h, phase, exit, drift);
+        ctx.save(); ctx.translate(pose.x, pose.y); ctx.rotate(rot + Math.sin(phase + t * 7) * .75); ctx.fillStyle = color; ctx.globalAlpha = pose.alpha;
+        ctx.beginPath();
+        if (polished) {
+          // Notched petal silhouette; still one fill, no per-petal stroke or gradient.
+          ctx.moveTo(0, 6);
+          ctx.quadraticCurveTo(-9, -5, -1.5, -5.5);
+          ctx.lineTo(0, -3.4);
+          ctx.quadraticCurveTo(8, -8, 0, 6);
+        } else {
+          ctx.moveTo(0, -5); ctx.quadraticCurveTo(5, 0, 0, 6); ctx.quadraticCurveTo(-5, 0, 0, -5);
+        }
+        ctx.fill();
         ctx.restore();
-      };
-      return p as Particle;
-    })
-  , {}, ralentiDepuisDuree(dureeMs));
+      } };
+      return p;
+    }), { elapsedTimeline: true }
+  );
 }
 
 function ondeChoc(canvas: HTMLCanvasElement, dureeMs?: number) {
+  const profile = normalizeFxProfile(canvas.dataset.gdFxProfile);
+  const polished = profile === "premium" || profile === "ultra";
+  const accent = accentColor();
   return runParticles(canvas, (w, h) =>
     Array.from({ length: 4 }, (_, i) => {
       const p: any = { r: 0, delay: i * 140, life: 1 };
@@ -177,9 +224,15 @@ function ondeChoc(canvas: HTMLCanvasElement, dureeMs?: number) {
         if (p.delay > 0) { p.delay -= 16; return; }
         p.r += 5.5; p.life -= 0.018;
         ctx.save(); ctx.globalAlpha = Math.max(p.life, 0);
-        ctx.shadowColor = accentColor(); ctx.shadowBlur = 16;
-        ctx.strokeStyle = accentColor(); ctx.lineWidth = 3.5;
+        ctx.shadowColor = accent; ctx.shadowBlur = 16;
+        ctx.strokeStyle = accent; ctx.lineWidth = 3.5;
         ctx.beginPath(); ctx.arc(w / 2, h / 2, p.r, 0, Math.PI * 2); ctx.stroke();
+        if (polished) {
+          // Fine optical rim, no additional blur or particle.
+          ctx.shadowBlur = 0; ctx.strokeStyle = "#ffffff";
+          ctx.globalAlpha = Math.max(p.life, 0) * 0.6; ctx.lineWidth = 1;
+          ctx.beginPath(); ctx.arc(w / 2, h / 2, p.r, 0, Math.PI * 2); ctx.stroke();
+        }
         ctx.restore();
       };
       return p as Particle;
@@ -188,6 +241,9 @@ function ondeChoc(canvas: HTMLCanvasElement, dureeMs?: number) {
 }
 
 function etoilesFilantes(canvas: HTMLCanvasElement, dureeMs?: number) {
+  const profile = normalizeFxProfile(canvas.dataset.gdFxProfile);
+  const polished = profile === "premium" || profile === "ultra";
+  const accent = accentColor();
   return runParticles(canvas, (w, h) =>
     Array.from({ length: 14 }, () => {
       const p: any = {
@@ -198,9 +254,12 @@ function etoilesFilantes(canvas: HTMLCanvasElement, dureeMs?: number) {
         if (p.delay > 0) { p.delay -= 16; return; }
         p.x += p.vx; p.y += p.vy; p.life -= 0.018;
         const grad = ctx.createLinearGradient(p.x, p.y, p.x - p.vx * 5, p.y - p.vy * 5);
-        grad.addColorStop(0, accentColor()); grad.addColorStop(1, "transparent");
+        if (polished) {
+          grad.addColorStop(0, "#fff"); grad.addColorStop(0.18, accent); grad.addColorStop(0.64, accent);
+        } else { grad.addColorStop(0, accent); }
+        grad.addColorStop(1, "transparent");
         ctx.save(); ctx.globalAlpha = Math.max(p.life, 0);
-        ctx.shadowColor = accentColor(); ctx.shadowBlur = 10;
+        ctx.shadowColor = accent; ctx.shadowBlur = 10;
         ctx.strokeStyle = grad; ctx.lineWidth = 2.4; ctx.lineCap = "round";
         ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(p.x - p.vx * 5, p.y - p.vy * 5); ctx.stroke();
         ctx.restore();
@@ -211,6 +270,9 @@ function etoilesFilantes(canvas: HTMLCanvasElement, dureeMs?: number) {
 }
 
 function bulles(canvas: HTMLCanvasElement, dureeMs?: number) {
+  const profile = normalizeFxProfile(canvas.dataset.gdFxProfile);
+  const polished = profile === "premium" || profile === "ultra";
+  const accent = accentColor();
   return runParticles(canvas, (w, h) =>
     Array.from({ length: 26 }, () => {
       const p: any = {
@@ -219,8 +281,13 @@ function bulles(canvas: HTMLCanvasElement, dureeMs?: number) {
       };
       p.update = (ctx: CanvasRenderingContext2D) => {
         p.wob += 0.05; p.x += Math.sin(p.wob) * 0.6; p.y += p.vy; p.life -= 0.012;
-        ctx.globalAlpha = Math.max(p.life, 0) * 0.7; ctx.strokeStyle = accentColor(); ctx.lineWidth = 1.5;
+        ctx.globalAlpha = Math.max(p.life, 0) * 0.7; ctx.strokeStyle = accent; ctx.lineWidth = 1.5;
         ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.stroke();
+        if (polished) {
+          ctx.save(); ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 0.9;
+          ctx.globalAlpha = Math.max(p.life, 0) * 0.65;
+          ctx.beginPath(); ctx.arc(p.x, p.y, p.r * 0.72, Math.PI * 1.05, Math.PI * 1.5); ctx.stroke(); ctx.restore();
+        }
       };
       return p as Particle;
     })
@@ -247,64 +314,110 @@ function encreDispersee(canvas: HTMLCanvasElement, dureeMs?: number) {
   , {}, ralentiDepuisDuree(dureeMs));
 }
 
+/** Analytical nature effects use real elapsed time, with readable bounds. */
+export function natureDurationMs(value?: number): number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0
+    ? Math.min(9600, Math.max(600, value)) : 1200;
+}
+
+// Retain the Q33 public helper for compatibility.
+export const snowDurationMs = natureDurationMs;
+
 function neige(canvas: HTMLCanvasElement, dureeMs?: number) {
-  // Les flocons qui touchent le bas restent affichés (tas qui s'épaissit)
-  // au lieu de disparaître hors-canvas.
+  const profile = normalizeFxProfile(canvas.dataset.gdFxProfile);
+  const polished = profile === "premium" || profile === "ultra";
+  const duration = snowDurationMs(dureeMs);
+  let snowColor = "#fff";
+  let opacity = 1;
   const settled: { x: number; y: number; r: number }[] = [];
   return runParticles(
     canvas,
-    (w, h) =>
-      Array.from({ length: 55 }, () => {
-        const p: any = {
-          x: Math.random() * w, y: -10 - Math.random() * h, vy: 0.4 + Math.random() * 0.6,
-          sway: Math.random() * Math.PI * 2, r: 1.6 + Math.random() * 1.4, life: 1,
-        };
-        p.update = (ctx: CanvasRenderingContext2D) => {
-          p.sway += 0.02; p.x += Math.sin(p.sway) * 0.5; p.y += p.vy;
-          const landY = h - 4 - Math.random() * 10;
-          if (p.y >= landY) {
-            const tas = settled.filter((s) => Math.abs(s.x - p.x) < 14).length;
-            settled.push({ x: p.x, y: h - Math.min(tas * 2.2, 22) - Math.random() * 3, r: p.r });
-            p.life = 0;
+    (w, h) => {
+      if (polished) snowColor = cssVar("--gd-snow-crystal") || "#eaf7ff";
+      return Array.from({ length: 55 }, (_, i) => {
+        // Start partly in view. Spread arrival times so the pile forms gradually.
+        const x0 = Math.random() * w, y0 = (-.25 + Math.random() * .70) * h;
+        const arrival = .56 + Math.random() * .26;
+        const phase = Math.random() * Math.PI * 2, r = 1.6 + Math.random() * 1.4;
+        const landY = Math.max(y0, h - 4 - Math.random() * 10);
+        let landed = false;
+        const p: Particle = { life: 1, update(ctx, elapsedMs) {
+          const progress = Math.min(1, elapsedMs / duration);
+          opacity = Math.max(0, Math.min(1, (1 - progress) / .18));
+          if (progress >= 1) { p.life = 0; return; }
+          if (landed) return;
+          const t = Math.min(1, progress / arrival);
+          const x = Math.max(0, Math.min(w, x0 + (Math.sin(phase + t * 5) - Math.sin(phase)) * Math.min(18, w * .04)));
+          const y = y0 + (landY - y0) * t;
+          if (t >= 1) {
+            let pile = 0;
+            for (const flake of settled) if (Math.abs(flake.x - x) < 14) pile++;
+            settled.push({ x, y: Math.max(0, h - Math.min(pile * 2.2, 22) - r), r });
+            landed = true;
             return;
           }
-          ctx.globalAlpha = 0.85; ctx.fillStyle = "#fff";
-          ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fill();
-        };
-        return p as Particle;
-      }),
+          ctx.globalAlpha = .85 * opacity;
+          if (polished && i % 5 === 0) {
+            ctx.strokeStyle = snowColor; ctx.lineWidth = .85; ctx.beginPath();
+            const radius = r * 1.65, dx = radius * .5, dy = radius * .8660254;
+            ctx.moveTo(x-radius,y); ctx.lineTo(x+radius,y);
+            ctx.moveTo(x-dx,y-dy); ctx.lineTo(x+dx,y+dy);
+            ctx.moveTo(x-dx,y+dy); ctx.lineTo(x+dx,y-dy); ctx.stroke();
+          } else {
+            ctx.fillStyle = snowColor;
+            ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
+          }
+        } };
+        return p;
+      });
+    },
     {
+      elapsedTimeline: true,
       postDraw: (ctx) => {
-        if (!settled.length) return;
-        ctx.save(); ctx.fillStyle = "#fff"; ctx.globalAlpha = 0.9;
+        if (!settled.length || opacity <= 0) return;
+        ctx.save(); ctx.fillStyle = snowColor; ctx.globalAlpha = .9 * opacity;
         settled.forEach((s) => { ctx.beginPath(); ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2); ctx.fill(); });
         ctx.restore();
       },
     }
-  , ralentiDepuisDuree(dureeMs));
+  );
 }
 
 function automne(canvas: HTMLCanvasElement, dureeMs?: number) {
+  const profile = normalizeFxProfile(canvas.dataset.gdFxProfile);
+  const polished = profile === "premium" || profile === "ultra";
+  const duration = natureDurationMs(dureeMs);
   const cols = ["#D2691E", "#B22222", "#DAA520", "#8B4513", "#CD853F"];
   return runParticles(canvas, (w, h) =>
     Array.from({ length: 34 }, () => {
-      const p: any = {
-        x: Math.random() * w, y: -20 - Math.random() * h * 0.6, vy: 0.7 + Math.random() * 0.9,
-        sway: Math.random() * Math.PI * 2, swaySpeed: 0.03 + Math.random() * 0.035, life: 1,
-        rot: Math.random() * Math.PI * 2, vr: (Math.random() - 0.5) * 0.06, color: cols[Math.floor(Math.random() * cols.length)],
-      };
-      p.update = (ctx: CanvasRenderingContext2D) => {
-        p.sway += p.swaySpeed; p.x += Math.sin(p.sway) * 1.8; p.y += p.vy; p.rot += p.vr;
-        if (p.y > h + 20) p.life = 0;
-        ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.rot); ctx.fillStyle = p.color; ctx.globalAlpha = 0.85;
-        ctx.beginPath(); ctx.moveTo(0, -6); ctx.quadraticCurveTo(6, -2, 0, 7); ctx.quadraticCurveTo(-6, -2, 0, -6); ctx.fill();
+      const x0 = Math.random() * w, y0 = (-.3 + Math.random() * .75) * h;
+      const phase = Math.random() * Math.PI * 2, rot = Math.random() * Math.PI * 2;
+      const exit = .78 + Math.random() * .22;
+      const drift = Math.min(32, w * .07) * (.6 + Math.random() * .4);
+        const spin = (Math.random() - .5) * 5;
+        const color = cols[Math.floor(Math.random() * cols.length)];
+      const p: Particle = { life: 1, update(ctx, elapsedMs) {
+        const progress = Math.min(1, elapsedMs / duration);
+        if (progress >= 1) { p.life = 0; return; }
+        if (progress >= exit) return;
+        const t = progress / exit;
+        const pose = fallingNaturePose(progress, x0, y0, w, h, phase, exit, drift);
+        ctx.save(); ctx.translate(pose.x, pose.y); ctx.rotate(rot + t * spin); ctx.fillStyle = color; ctx.globalAlpha = pose.alpha;
+        ctx.beginPath(); ctx.moveTo(0, -6);
+        if (polished) {
+          // Serrated maple silhouette, same fill and vein as Classic.
+          ctx.lineTo(2, -3); ctx.lineTo(5, -4); ctx.lineTo(4, 0); ctx.lineTo(7, 1);
+          ctx.lineTo(3, 4); ctx.lineTo(0, 7); ctx.lineTo(-3, 4); ctx.lineTo(-7, 1);
+          ctx.lineTo(-4, 0); ctx.lineTo(-5, -4); ctx.lineTo(-2, -3); ctx.closePath();
+        } else { ctx.quadraticCurveTo(6, -2, 0, 7); ctx.quadraticCurveTo(-6, -2, 0, -6); }
+        ctx.fill();
         ctx.strokeStyle = "rgba(0,0,0,0.2)"; ctx.lineWidth = 0.6;
         ctx.beginPath(); ctx.moveTo(0, -5); ctx.lineTo(0, 6); ctx.stroke();
         ctx.restore();
-      };
-      return p as Particle;
-    })
-  , {}, ralentiDepuisDuree(dureeMs));
+      } };
+      return p;
+    }), { elapsedTimeline: true }
+  );
 }
 
 function printemps(canvas: HTMLCanvasElement, dureeMs?: number) {
@@ -357,7 +470,12 @@ function printemps(canvas: HTMLCanvasElement, dureeMs?: number) {
 }
 
 function vent(canvas: HTMLCanvasElement, dureeMs?: number) {
+  const profile = normalizeFxProfile(canvas.dataset.gdFxProfile);
+  const polished = profile === "premium" || profile === "ultra";
   return runParticles(canvas, (w, h) => {
+    const accent = accentColor();
+    // Resolve once per launch, not per gust or frame. Keep Classic/Eco/Balanced.
+    const trail = polished ? (cssVar("--gd-native-scheme") === "light" ? "#4e7699" : "#eaf7ff") : "#ffffff";
     const rafales: Particle[] = Array.from({ length: 16 }, () => {
       const y0 = Math.random() * h;
       const p: any = {
@@ -370,8 +488,8 @@ function vent(canvas: HTMLCanvasElement, dureeMs?: number) {
         if (p.x > w + 80) { p.life = 0; return; }
         const yy = p.y + Math.sin(p.phase) * p.amp * 0.35;
         const grad = ctx.createLinearGradient(p.x - 75, yy, p.x, yy);
-        grad.addColorStop(0, "rgba(255,255,255,0)"); grad.addColorStop(1, "rgba(255,255,255,0.7)");
-        ctx.save(); ctx.strokeStyle = grad; ctx.lineWidth = 2.2; ctx.shadowColor = "#fff"; ctx.shadowBlur = 4;
+        grad.addColorStop(0, polished ? trail + "00" : "rgba(255,255,255,0)"); grad.addColorStop(1, polished ? trail + "b3" : "rgba(255,255,255,0.7)");
+        ctx.save(); ctx.strokeStyle = grad; ctx.lineWidth = 2.2; ctx.shadowColor = polished ? trail : "#fff"; ctx.shadowBlur = 4;
         ctx.beginPath(); ctx.moveTo(p.x - 75, yy + 7); ctx.quadraticCurveTo(p.x - 35, yy - p.amp * 0.5, p.x, yy); ctx.stroke();
         ctx.restore();
       };
@@ -380,7 +498,7 @@ function vent(canvas: HTMLCanvasElement, dureeMs?: number) {
     const debris: Particle[] = Array.from({ length: 12 }, () => {
       const p: any = {
         x: -20 - Math.random() * 200, y: Math.random() * h, vx: 6 + Math.random() * 5, vy: (Math.random() - 0.5) * 1.5,
-        rot: Math.random() * Math.PI * 2, vr: (Math.random() - 0.5) * 0.4, life: 1, delay: Math.random() * 600, color: accentColor(),
+        rot: Math.random() * Math.PI * 2, vr: (Math.random() - 0.5) * 0.4, life: 1, delay: Math.random() * 600, color: accent,
       };
       p.update = (ctx: CanvasRenderingContext2D) => {
         if (p.delay > 0) { p.delay -= 16; return; }
@@ -396,6 +514,8 @@ function vent(canvas: HTMLCanvasElement, dureeMs?: number) {
 }
 
 function pluie(canvas: HTMLCanvasElement, dureeMs?: number) {
+  const profile = normalizeFxProfile(canvas.dataset.gdFxProfile);
+  const polished = profile === "premium" || profile === "ultra";
   // Boucle sur elle-même (les gouttes qui touchent le bas repartent du haut)
   // pendant une durée totale fixe, avec éclaboussures au sol qui s'estompent.
   const splashes: { x: number; y: number; life: number; r: number }[] = [];
@@ -414,7 +534,9 @@ function pluie(canvas: HTMLCanvasElement, dureeMs?: number) {
             p.y = -20 - Math.random() * 60; p.x = Math.random() * w;
           }
           const grad = ctx.createLinearGradient(p.x, p.y, p.x - 3.9, p.y - p.len);
-          grad.addColorStop(0, "rgba(190,215,255,0.95)"); grad.addColorStop(1, "rgba(190,215,255,0)");
+          grad.addColorStop(0, polished ? "rgba(242,250,255,0.98)" : "rgba(190,215,255,0.95)");
+          if (polished) grad.addColorStop(0.28, "rgba(155,205,255,0.72)");
+          grad.addColorStop(1, "rgba(190,215,255,0)");
           ctx.save(); ctx.strokeStyle = grad; ctx.lineWidth = 1.6; ctx.shadowColor = "#bcd8ff"; ctx.shadowBlur = 3;
           ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(p.x - 3.9, p.y - p.len); ctx.stroke();
           ctx.restore();
@@ -441,6 +563,8 @@ function pluie(canvas: HTMLCanvasElement, dureeMs?: number) {
 // --- Nouveaux effets (v21) --------------------------------------------------
 
 function arcEnCiel(canvas: HTMLCanvasElement, dureeMs?: number) {
+  const profile = normalizeFxProfile(canvas.dataset.gdFxProfile);
+  const polished = profile === "premium" || profile === "ultra";
   // Palette arc-en-ciel fixe (pas themePalette()) — l'identité de cet
   // effet, c'est justement de ne PAS suivre le thème.
   const cols = ["#FF3B30", "#FF9500", "#FFD500", "#34C759", "#0A84FF", "#5E5CE6", "#BF5AF2"];
@@ -454,7 +578,15 @@ function arcEnCiel(canvas: HTMLCanvasElement, dureeMs?: number) {
       p.update = (ctx: CanvasRenderingContext2D) => {
         p.x += p.vx; p.y += p.vy; p.vy += 0.15; p.rot += p.vr; p.life -= 0.01;
         ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.rot); ctx.globalAlpha = Math.max(p.life, 0);
-        ctx.fillStyle = p.color; ctx.fillRect(-p.w / 2, -p.h / 2, p.w, p.h); ctx.restore();
+        ctx.fillStyle = p.color;
+        if (polished) {
+          // Faceted ribbon with one fill, same lifetime and particle count.
+          ctx.beginPath(); ctx.moveTo(0, -p.h / 2); ctx.lineTo(p.w / 2, -p.h * 0.3);
+          ctx.lineTo(p.w / 2, p.h * 0.32); ctx.lineTo(0, p.h / 2);
+          ctx.lineTo(-p.w / 2, p.h * 0.32); ctx.lineTo(-p.w / 2, -p.h * 0.3);
+          ctx.closePath(); ctx.fill();
+        } else ctx.fillRect(-p.w / 2, -p.h / 2, p.w, p.h);
+        ctx.restore();
       };
       return p as Particle;
     })
@@ -462,6 +594,8 @@ function arcEnCiel(canvas: HTMLCanvasElement, dureeMs?: number) {
 }
 
 function laser(canvas: HTMLCanvasElement, dureeMs?: number) {
+  const profile = normalizeFxProfile(canvas.dataset.gdFxProfile);
+  const polished = profile === "premium" || profile === "ultra";
   const accent = accentColor();
   return runParticles(canvas, (w, h) => {
     const cx = w / 2, cy = h * 0.45;
@@ -474,7 +608,13 @@ function laser(canvas: HTMLCanvasElement, dureeMs?: number) {
         const y2 = cy + Math.sin(p.angle) * p.longueur;
         ctx.save(); ctx.globalAlpha = Math.max(p.life, 0);
         ctx.strokeStyle = accent; ctx.lineWidth = 2.5; ctx.shadowColor = accent; ctx.shadowBlur = 8;
-        ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(x2, y2); ctx.stroke(); ctx.restore();
+        ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(x2, y2); ctx.stroke();
+        if (polished) {
+          // Reuse the current path: a narrow core, without another shadow pass.
+          ctx.shadowBlur = 0; ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 0.85;
+          ctx.globalAlpha = Math.max(p.life, 0) * 0.75; ctx.stroke();
+        }
+        ctx.restore();
       };
       return p as Particle;
     });
@@ -502,6 +642,8 @@ function pixelExplosion(canvas: HTMLCanvasElement, dureeMs?: number) {
 }
 
 function vagueOnde(canvas: HTMLCanvasElement, dureeMs?: number) {
+  const profile = normalizeFxProfile(canvas.dataset.gdFxProfile);
+  const polished = profile === "premium" || profile === "ultra";
   const accent = accentColor();
   return runParticles(canvas, (w, h) =>
     Array.from({ length: 4 }, (_, i) => {
@@ -510,7 +652,8 @@ function vagueOnde(canvas: HTMLCanvasElement, dureeMs?: number) {
         if (p.delai > 0) { p.delai -= 16; return; }
         p.r += 5.5; p.life -= 0.014;
         ctx.save(); ctx.globalAlpha = Math.max(p.life, 0) * 0.7;
-        ctx.strokeStyle = accent; ctx.lineWidth = 3;
+        ctx.strokeStyle = accent; ctx.lineWidth = polished ? 1 + 3 * Math.max(p.life, 0) : 3;
+        if (polished) { ctx.shadowColor = accent; ctx.shadowBlur = 4; }
         ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.stroke(); ctx.restore();
       };
       return p as Particle;
@@ -519,6 +662,8 @@ function vagueOnde(canvas: HTMLCanvasElement, dureeMs?: number) {
 }
 
 function spirale(canvas: HTMLCanvasElement, dureeMs?: number) {
+  const profile = normalizeFxProfile(canvas.dataset.gdFxProfile);
+  const polished = profile === "premium" || profile === "ultra";
   const cols = themePalette();
   return runParticles(canvas, (w, h) =>
     Array.from({ length: 100 }, (_, i) => {
@@ -528,10 +673,17 @@ function spirale(canvas: HTMLCanvasElement, dureeMs?: number) {
       };
       p.update = (ctx: CanvasRenderingContext2D) => {
         p.angle += 0.13; p.rayon += 2.1; p.life -= 0.012;
-        const x = w / 2 + Math.cos(p.angle) * p.rayon;
-        const y = h * 0.4 + Math.sin(p.angle) * p.rayon * 0.7;
+        const cos = Math.cos(p.angle), sin = Math.sin(p.angle);
+        const x = w / 2 + cos * p.rayon;
+        const y = h * 0.4 + sin * p.rayon * 0.7;
         ctx.save(); ctx.globalAlpha = Math.max(p.life, 0); ctx.fillStyle = p.color;
-        ctx.beginPath(); ctx.arc(x, y, 3.5, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+        ctx.beginPath();
+        if (polished) {
+          const dx = cos * 4.5, dy = sin * 4.5;
+          ctx.moveTo(x + dx, y + dy); ctx.lineTo(x - dy * .55, y + dx * .55);
+          ctx.lineTo(x - dx, y - dy); ctx.lineTo(x + dy * .55, y - dx * .55); ctx.closePath();
+        } else { ctx.arc(x, y, 3.5, 0, Math.PI * 2); }
+        ctx.fill(); ctx.restore();
       };
       return p as Particle;
     })
@@ -579,6 +731,8 @@ function fumee(canvas: HTMLCanvasElement, dureeMs?: number) {
 }
 
 function eclatsDeVerre(canvas: HTMLCanvasElement, dureeMs?: number) {
+  const profile = normalizeFxProfile(canvas.dataset.gdFxProfile);
+  const polished = profile === "premium" || profile === "ultra";
   // Palette froide fixe (pas themePalette()) — évoque le verre/glace quel
   // que soit le thème actif, comme arcEnCiel pour l'arc-en-ciel.
   const cols = ["#EAF6FF", "#BFE3FF", "#8FD0FF", "#5FB8F0"];
@@ -594,7 +748,13 @@ function eclatsDeVerre(canvas: HTMLCanvasElement, dureeMs?: number) {
         ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.rot); ctx.globalAlpha = Math.max(p.life, 0);
         ctx.fillStyle = p.color; ctx.beginPath();
         ctx.moveTo(0, -p.taille); ctx.lineTo(p.taille * 0.7, p.taille * 0.6); ctx.lineTo(-p.taille * 0.7, p.taille * 0.6);
-        ctx.closePath(); ctx.fill(); ctx.restore();
+        ctx.closePath(); ctx.fill();
+        if (polished) {
+          // Specular facet: reuse the existing triangle geometry.
+          ctx.globalAlpha = Math.max(p.life, 0) * 0.8; ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 0.9;
+          ctx.beginPath(); ctx.moveTo(0, -p.taille); ctx.lineTo(-p.taille * 0.7, p.taille * 0.6); ctx.stroke();
+        }
+        ctx.restore();
       };
       return p as Particle;
     })
@@ -605,6 +765,8 @@ function eclatsDeVerre(canvas: HTMLCanvasElement, dureeMs?: number) {
 // --- Nouveaux effets (v26) --------------------------------------------------
 
 function supernova(canvas: HTMLCanvasElement, dureeMs?: number) {
+  const profile = normalizeFxProfile(canvas.dataset.gdFxProfile);
+  const polished = profile === "premium" || profile === "ultra";
   const accent = accentColor();
   const cols = themePalette();
   return runParticles(canvas, (w, h) => {
@@ -617,7 +779,13 @@ function supernova(canvas: HTMLCanvasElement, dureeMs?: number) {
       onde.r += 7; onde.life -= 0.022;
       ctx.save(); ctx.globalAlpha = Math.max(onde.life, 0) * 0.8;
       ctx.strokeStyle = accent; ctx.lineWidth = 4; ctx.shadowColor = accent; ctx.shadowBlur = 14;
-      ctx.beginPath(); ctx.arc(cx, cy, onde.r, 0, Math.PI * 2); ctx.stroke(); ctx.restore();
+      ctx.beginPath(); ctx.arc(cx, cy, onde.r, 0, Math.PI * 2); ctx.stroke();
+      if (polished) {
+        // Bright core on the existing wave, no additional shadow pass.
+        ctx.shadowBlur = 0; ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 1;
+        ctx.globalAlpha = Math.max(onde.life, 0) * 0.65; ctx.stroke();
+      }
+      ctx.restore();
     };
     parts.push(onde as Particle);
     for (let i = 0; i < 80; i++) {
@@ -668,6 +836,8 @@ function matrice(canvas: HTMLCanvasElement, dureeMs?: number) {
 }
 
 function bulleSavon(canvas: HTMLCanvasElement, dureeMs?: number) {
+  const profile = normalizeFxProfile(canvas.dataset.gdFxProfile);
+  const polished = profile === "premium" || profile === "ultra";
   return runParticles(canvas, (w, h) =>
     Array.from({ length: 26 }, () => {
       const p: any = {
@@ -684,11 +854,15 @@ function bulleSavon(canvas: HTMLCanvasElement, dureeMs?: number) {
         const g = ctx.createRadialGradient(p.x, p.y, p.r * 0.2, p.x, p.y, p.r);
         g.addColorStop(0, "rgba(255,255,255,0.05)");
         g.addColorStop(0.75, "rgba(160,220,255,0.25)");
+        if (polished) g.addColorStop(0.9, "rgba(115,210,255,0.40)");
         g.addColorStop(1, "rgba(255,190,240,0.55)");
         ctx.fillStyle = g;
         ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fill();
         ctx.globalAlpha = a * 0.7; ctx.fillStyle = "rgba(255,255,255,0.8)";
-        ctx.beginPath(); ctx.arc(p.x - p.r * 0.3, p.y - p.r * 0.35, p.r * 0.13, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath();
+        if (polished) ctx.ellipse(p.x - p.r * 0.3, p.y - p.r * 0.35, p.r * 0.10, p.r * 0.22, Math.PI / 4, 0, Math.PI * 2);
+        else ctx.arc(p.x - p.r * 0.3, p.y - p.r * 0.35, p.r * 0.13, 0, Math.PI * 2);
+        ctx.fill();
         ctx.restore();
       };
       return p as Particle;
@@ -697,6 +871,8 @@ function bulleSavon(canvas: HTMLCanvasElement, dureeMs?: number) {
 }
 
 function poussiereEtoiles(canvas: HTMLCanvasElement, dureeMs?: number) {
+  const profile = normalizeFxProfile(canvas.dataset.gdFxProfile);
+  const polished = profile === "premium" || profile === "ultra";
   const cols = themePalette();
   return runParticles(canvas, (w, h) =>
     Array.from({ length: 110 }, () => {
@@ -712,7 +888,12 @@ function poussiereEtoiles(canvas: HTMLCanvasElement, dureeMs?: number) {
         const a = Math.max(p.life, 0) * (0.55 + Math.sin(p.scint) * 0.45);
         ctx.save(); ctx.globalAlpha = a; ctx.fillStyle = p.color;
         ctx.shadowColor = p.color; ctx.shadowBlur = 8;
-        ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+        ctx.beginPath();
+        if (polished && p.r >= 1.8) {
+          ctx.moveTo(p.x, p.y - p.r * 1.5); ctx.lineTo(p.x + p.r * 0.65, p.y);
+          ctx.lineTo(p.x, p.y + p.r * 1.5); ctx.lineTo(p.x - p.r * 0.65, p.y); ctx.closePath();
+        } else ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+        ctx.fill(); ctx.restore();
       };
       return p as Particle;
     }), {}, ralentiDepuisDuree(dureeMs)
@@ -720,6 +901,8 @@ function poussiereEtoiles(canvas: HTMLCanvasElement, dureeMs?: number) {
 }
 
 function feuilleMorte(canvas: HTMLCanvasElement, dureeMs?: number) {
+  const profile = normalizeFxProfile(canvas.dataset.gdFxProfile);
+  const polished = profile === "premium" || profile === "ultra";
   const cols = ["#C1440E", "#D97706", "#B45309", "#92400E", "#E8A33D"];
   return runParticles(canvas, (w, h) =>
     Array.from({ length: 34 }, () => {
@@ -735,9 +918,19 @@ function feuilleMorte(canvas: HTMLCanvasElement, dureeMs?: number) {
         p.phase += 0.035; p.y += p.vy; p.rot += p.vr; p.life -= 0.0055;
         // Balancement latéral : la feuille tombe en zigzag, pas en ligne droite.
         p.x = p.baseX + Math.sin(p.phase) * p.amplitude;
+        // Preserve physics and lifetime; skip paint only when the entire rotated
+        // leaf (including antialias margin) is outside the logical canvas.
+        const margin = 2 * p.taille + 2;
+        if (p.y < -margin || p.y > h + margin || p.x < -margin || p.x > w + margin) return;
         ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.rot);
         ctx.globalAlpha = Math.max(p.life, 0); ctx.fillStyle = p.color;
-        ctx.beginPath(); ctx.ellipse(0, 0, p.taille, p.taille * 0.55, 0, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath();
+        if (polished) {
+          const r = p.taille;
+          ctx.moveTo(-r, 0); ctx.quadraticCurveTo(-r * 0.3, -r * 0.85, r, 0);
+          ctx.quadraticCurveTo(r * 0.15, r * 0.8, -r, 0);
+        } else ctx.ellipse(0, 0, p.taille, p.taille * 0.55, 0, 0, Math.PI * 2);
+        ctx.fill();
         ctx.restore();
       };
       return p as Particle;
@@ -775,6 +968,8 @@ function aurore(canvas: HTMLCanvasElement, dureeMs?: number) {
 }
 
 function kaleidoscope(canvas: HTMLCanvasElement, dureeMs?: number) {
+  const profile = normalizeFxProfile(canvas.dataset.gdFxProfile);
+  const polished = profile === "premium" || profile === "ultra";
   const cols = themePalette();
   return runParticles(canvas, (w, h) =>
     Array.from({ length: 40 }, (_, i) => {
@@ -791,7 +986,11 @@ function kaleidoscope(canvas: HTMLCanvasElement, dureeMs?: number) {
         for (let s = 0; s < 6; s++) {
           const a = p.angle + (s / 6) * Math.PI * 2;
           ctx.beginPath();
-          ctx.arc(cx + Math.cos(a) * p.rayon, cy + Math.sin(a) * p.rayon, p.taille, 0, Math.PI * 2);
+          const x = cx + Math.cos(a) * p.rayon, y = cy + Math.sin(a) * p.rayon;
+          if (polished) {
+            ctx.moveTo(x, y - p.taille); ctx.lineTo(x + p.taille * 0.72, y);
+            ctx.lineTo(x, y + p.taille); ctx.lineTo(x - p.taille * 0.72, y); ctx.closePath();
+          } else ctx.arc(x, y, p.taille, 0, Math.PI * 2);
           ctx.fill();
         }
         ctx.restore();
@@ -828,6 +1027,8 @@ function impulsion(canvas: HTMLCanvasElement, dureeMs?: number) {
 // --- Nouveaux effets (v27) ---------------------------------------------------
 
 function trouNoir(canvas: HTMLCanvasElement, dureeMs?: number) {
+  const profile = normalizeFxProfile(canvas.dataset.gdFxProfile);
+  const polished = profile === "premium" || profile === "ultra";
   // Inverse des autres effets : les particules CONVERGENT vers le centre en
   // accélérant, au lieu d'exploser vers l'extérieur.
   const cols = themePalette();
@@ -852,7 +1053,13 @@ function trouNoir(canvas: HTMLCanvasElement, dureeMs?: number) {
         const y = p.cy + Math.sin(p.angle) * p.rayon * 0.75;
         ctx.save(); ctx.globalAlpha = Math.max(p.life, 0);
         ctx.fillStyle = p.color;
-        ctx.beginPath(); ctx.arc(x, y, p.taille, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+        ctx.beginPath();
+        if (polished) {
+          // Tangential accretion grains: one fill, no extra blur or particle.
+          const tangent = Math.atan2(Math.cos(p.angle) * 0.75, -Math.sin(p.angle));
+          ctx.ellipse(x, y, p.taille * 1.65, p.taille * 0.72, tangent, 0, Math.PI * 2);
+        } else ctx.arc(x, y, p.taille, 0, Math.PI * 2);
+        ctx.fill(); ctx.restore();
       };
       return p as Particle;
     })
@@ -860,6 +1067,8 @@ function trouNoir(canvas: HTMLCanvasElement, dureeMs?: number) {
 }
 
 function eclatPrisme(canvas: HTMLCanvasElement, dureeMs?: number) {
+  const profile = normalizeFxProfile(canvas.dataset.gdFxProfile);
+  const polished = profile === "premium" || profile === "ultra";
   // Faisceaux triangulaires colorés, façon réfraction — palette fixe, c'est
   // l'identité de l'effet (comme arcEnCiel).
   const cols = ["#FF3B5C", "#FF9F1C", "#FFE066", "#4ECDC4", "#4D96FF", "#9B5DE5"];
@@ -878,7 +1087,14 @@ function eclatPrisme(canvas: HTMLCanvasElement, dureeMs?: number) {
         ctx.moveTo(p.cx, p.cy);
         ctx.lineTo(p.cx + Math.cos(p.angle - p.largeur) * p.longueur, p.cy + Math.sin(p.angle - p.largeur) * p.longueur);
         ctx.lineTo(p.cx + Math.cos(p.angle + p.largeur) * p.longueur, p.cy + Math.sin(p.angle + p.largeur) * p.longueur);
-        ctx.closePath(); ctx.fill(); ctx.restore();
+        ctx.closePath(); ctx.fill();
+        if (polished) {
+          // Thin luminous edge on the existing prism beam.
+          ctx.globalAlpha = Math.max(p.life, 0) * 0.55; ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 1;
+          ctx.beginPath(); ctx.moveTo(p.cx, p.cy);
+          ctx.lineTo(p.cx + Math.cos(p.angle - p.largeur) * p.longueur, p.cy + Math.sin(p.angle - p.largeur) * p.longueur); ctx.stroke();
+        }
+        ctx.restore();
       };
       return p as Particle;
     })
@@ -963,6 +1179,8 @@ function grelons(canvas: HTMLCanvasElement, dureeMs?: number) {
 }
 
 function braises(canvas: HTMLCanvasElement, dureeMs?: number) {
+  const profile = normalizeFxProfile(canvas.dataset.gdFxProfile);
+  const polished = profile === "premium" || profile === "ultra";
   // Montée depuis le bas avec scintillement — inverse de la pluie/neige.
   return runParticles(canvas, (w, h) =>
     Array.from({ length: 44 }, () => {
@@ -985,7 +1203,13 @@ function braises(canvas: HTMLCanvasElement, dureeMs?: number) {
         ctx.save();
         ctx.globalAlpha = chaleur * (0.65 + Math.sin(p.scintille) * 0.35);
         ctx.fillStyle = `rgb(${r},${g},${b})`;
-        ctx.beginPath(); ctx.arc(p.x, p.y, p.taille, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath();
+        if (polished) {
+          const t = p.taille;
+          ctx.moveTo(p.x, p.y - t * 1.8); ctx.quadraticCurveTo(p.x + t, p.y, p.x, p.y + t);
+          ctx.quadraticCurveTo(p.x - t, p.y, p.x, p.y - t * 1.8);
+        } else ctx.arc(p.x, p.y, p.taille, 0, Math.PI * 2);
+        ctx.fill();
         ctx.restore();
       };
       return p as Particle;
@@ -1033,6 +1257,8 @@ function feuArtificeMulti(canvas: HTMLCanvasElement, dureeMs?: number) {
 }
 
 function ondeGravite(canvas: HTMLCanvasElement, dureeMs?: number) {
+  const profile = normalizeFxProfile(canvas.dataset.gdFxProfile);
+  const polished = profile === "premium" || profile === "ultra";
   // Grille de points déformée par une onde qui se propage — l'espace-temps
   // qui ondule, plutôt que des particules libres.
   const accent = accentColor();
@@ -1054,7 +1280,10 @@ function ondeGravite(canvas: HTMLCanvasElement, dureeMs?: number) {
           ctx.save();
           ctx.globalAlpha = Math.max(p.life, 0) * (0.25 + Math.min(delta / 11, 1) * 0.75);
           ctx.fillStyle = accent;
-          ctx.beginPath(); ctx.arc(x, y, 1.7, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+          ctx.beginPath();
+          if (polished && delta > 3) ctx.ellipse(x, y, 1.7 + delta * .11, 1.15, ang, 0, Math.PI * 2);
+          else ctx.arc(x, y, 1.7, 0, Math.PI * 2);
+          ctx.fill(); ctx.restore();
         };
         points.push(p as Particle);
       }
@@ -1094,6 +1323,8 @@ function confettisCanon(canvas: HTMLCanvasElement, dureeMs?: number) {
 function meteores(canvas: HTMLCanvasElement, dureeMs?: number) {
   // Traînées obliques avec queue — plus long et plus rapide que les étoiles
   // filantes existantes, et toujours dans le même sens (pluie dirigée).
+  const profile = normalizeFxProfile(canvas.dataset.gdFxProfile);
+  const polished = profile === "premium" || profile === "ultra";
   const accent = accentColor();
   return runParticles(canvas, (w, h) =>
     Array.from({ length: 22 }, () => {
@@ -1108,7 +1339,11 @@ function meteores(canvas: HTMLCanvasElement, dureeMs?: number) {
         const qx = p.x + p.longueur * 0.5;
         const qy = p.y - p.longueur;
         const grad = ctx.createLinearGradient(p.x, p.y, qx, qy);
-        grad.addColorStop(0, accent);
+        if (polished) {
+          grad.addColorStop(0, "#ffffff");
+          grad.addColorStop(0.13, accent);
+          grad.addColorStop(0.55, accent);
+        } else grad.addColorStop(0, accent);
         grad.addColorStop(1, "transparent");
         ctx.save(); ctx.globalAlpha = Math.max(p.life, 0);
         ctx.strokeStyle = grad; ctx.lineWidth = p.epaisseur; ctx.lineCap = "round";
@@ -1155,6 +1390,8 @@ function bullesIrisees(canvas: HTMLCanvasElement, dureeMs?: number) {
 }
 
 function eclairsChaine(canvas: HTMLCanvasElement, dureeMs?: number) {
+  const profile = normalizeFxProfile(canvas.dataset.gdFxProfile);
+  const polished = profile === "premium" || profile === "ultra";
   // Arcs électriques reliant des noeuds successifs — segments brisés
   // recalculés à chaque frame pour le grésillement.
   const accent = accentColor();
@@ -1185,12 +1422,99 @@ function eclairsChaine(canvas: HTMLCanvasElement, dureeMs?: number) {
         }
         ctx.lineTo(p.x2, p.y2);
         ctx.stroke();
+        if (polished) {
+          // Reuse the same path, without rerolling its electric jitter.
+          ctx.shadowBlur = 0; ctx.strokeStyle = "#f4f9ff"; ctx.lineWidth = 0.65;
+          ctx.stroke();
+        }
         ctx.restore();
       };
       return p as Particle;
     })
   , {}, ralentiDepuisDuree(dureeMs));
 }
+
+// B18 — three finite seasonal recipes, sharing the existing single Canvas owner.
+// No fonts, remote images, additional RAF or per-frame random sampling.
+function christmasParticles(canvas: HTMLCanvasElement, kind: "santa" | "gifts" | "all", dureeMs?: number) {
+  const profile = normalizeFxProfile(canvas.dataset.gdFxProfile);
+  const polished = profile === "premium" || profile === "ultra";
+  return runParticles(canvas, (w, h) => {
+    const particles: Particle[] = [];
+    const unit = Math.min(1, w / 300, h / 180);
+    function circle(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, color: string) {
+      ctx.fillStyle = color; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
+    }
+    if (kind !== "gifts") {
+      // Small vector Santa glides along the upper edge, never replacing the result.
+      let age = 0;
+      const santa: Particle = { life: 1, update(ctx) {
+        const t = age++ / 100; this.life = Math.max(0, 1 - t);
+        const x = w * (.12 + .76 * t), y = h * .15 + Math.sin(t * Math.PI * 2) * 5;
+        ctx.save(); ctx.globalAlpha = Math.min(1, t * 9, this.life * 7);
+        ctx.translate(x, y); const u = 1.15 * unit;
+        if (polished) {
+          // Compact sleigh behind the portrait, one existing particle, no images.
+          ctx.fillStyle = "#8c243a"; ctx.beginPath();
+          ctx.moveTo(-44*u,16*u); ctx.lineTo(-29*u,18*u); ctx.lineTo(-20*u,30*u);
+          ctx.lineTo(30*u,30*u); ctx.quadraticCurveTo(39*u,28*u,44*u,15*u);
+          ctx.quadraticCurveTo(46*u,36*u,30*u,38*u); ctx.lineTo(-29*u,38*u);
+          ctx.quadraticCurveTo(-40*u,34*u,-44*u,16*u); ctx.fill();
+          ctx.strokeStyle="#f3d48b"; ctx.lineWidth=1.6*u; ctx.beginPath();
+          ctx.moveTo(-34*u,42*u); ctx.lineTo(34*u,42*u); ctx.quadraticCurveTo(47*u,42*u,47*u,34*u);
+          ctx.moveTo(-25*u,38*u);ctx.lineTo(-25*u,42*u);ctx.moveTo(24*u,38*u);ctx.lineTo(24*u,42*u);ctx.stroke();
+          ctx.fillStyle="#3d8b69";ctx.fillRect(-34*u,5*u,14*u,18*u);
+          ctx.fillStyle="#f3d48b";ctx.fillRect(-29*u,5*u,3*u,18*u);ctx.fillRect(-34*u,10*u,14*u,3*u);
+          ctx.fillStyle="#bf354b";ctx.fillRect(15*u,10*u,13*u,14*u);
+        }
+        // Hat, face, beard, eyes and pompom; geometry in logical pixels.
+        ctx.fillStyle = "#b92e46"; ctx.beginPath(); ctx.moveTo(-14*u,-5*u); ctx.quadraticCurveTo(-10*u,-28*u,12*u,-25*u); ctx.lineTo(17*u,-6*u); ctx.closePath();ctx.fill();
+        circle(ctx, 14*u,-25*u,4*u,"#fff5e7");
+        ctx.fillStyle="#fff5e7";ctx.fillRect(-15*u,-8*u,31*u,6*u);
+        circle(ctx,0,5*u,13*u,"#f6c6a0");
+        ctx.fillStyle="#fff5e7";ctx.beginPath();ctx.moveTo(-13*u,6*u);ctx.quadraticCurveTo(-12*u,25*u,0,29*u);ctx.quadraticCurveTo(13*u,24*u,13*u,6*u);ctx.quadraticCurveTo(0,17*u,-13*u,6*u);ctx.fill();
+        circle(ctx,-5*u,1*u,1.5*u,"#30222a");circle(ctx,5*u,1*u,1.5*u,"#30222a");circle(ctx,0,7*u,2.4*u,"#d77d75");
+        if (polished) {
+          circle(ctx,-9*u,6*u,2*u,"#e9a29a");circle(ctx,9*u,6*u,2*u,"#e9a29a");
+          ctx.fillStyle="#fff5e7";ctx.beginPath();ctx.moveTo(0,8*u);ctx.quadraticCurveTo(-10*u,6*u,-10*u,12*u);ctx.quadraticCurveTo(-4*u,16*u,0,11*u);ctx.quadraticCurveTo(4*u,16*u,10*u,12*u);ctx.quadraticCurveTo(10*u,6*u,0,8*u);ctx.fill();
+        }
+        ctx.restore();
+      }}; particles.push(santa);
+    }
+    if (kind !== "santa") {
+      for (let i=0;i<20;i++) {
+        const side=i%2===0?-1:1, x0=w*(side<0?.12:.88), y0=h*.68;
+        let x=x0,y=y0, vx=side*(.4+Math.random()*1.3),vy=-2-Math.random()*2,age=0;
+        const size=(8+Math.random()*5)*unit, color=["#be3c53","#328967","#4978ac","#c69746"][i%4];
+        particles.push({life:1,update(ctx){
+          age++;this.life=Math.max(0,1-age/90);x+=vx;y+=vy;vy+=.07;
+          ctx.save();ctx.translate(x,y);ctx.rotate(side*age*.017);ctx.globalAlpha=Math.min(1,this.life*4);
+          ctx.fillStyle=color;ctx.fillRect(-size,-size*.7,size*2,size*1.5);
+          if (polished) {
+            ctx.fillStyle="rgba(255,255,255,0.22)";ctx.fillRect(-size,-size*.7,size*2,size*.27);
+            ctx.fillStyle="rgba(0,0,0,0.20)";ctx.fillRect(size*.72,-size*.43,size*.28,size*1.23);
+          }
+          ctx.fillStyle="#f3d48b";ctx.fillRect(-size*.16,-size*.7,size*.32,size*1.5);ctx.fillRect(-size,-size*.28,size*2,size*.22);
+          ctx.strokeStyle="#f3d48b";ctx.lineWidth=1.2*unit;ctx.beginPath();ctx.moveTo(0,-size*.7);ctx.quadraticCurveTo(-size,-size*1.65,-size*.7,-size);ctx.quadraticCurveTo(-size*.4,-size*.7,0,-size*.7);ctx.quadraticCurveTo(size,-size*1.65,size*.7,-size);ctx.quadraticCurveTo(size*.4,-size*.7,0,-size*.7);ctx.stroke();ctx.restore();
+        }});
+      }
+    }
+    if(kind === "all") {
+      const snowColor = polished ? cssVar("--gd-snow-crystal") || "#e4f4ff" : "#f1f8ff";
+      for(let i=0;i<36;i++) {
+        const x0=Math.random()*w, y0=Math.random()*h*.65, r=(1+Math.random()*1.6)*unit, drift=Math.random()*6;
+        let age=0;
+        particles.push({life:1,update(ctx){age++;this.life=Math.max(0,1-age/110);ctx.save();ctx.globalAlpha=Math.min(.85,age/12,this.life*3);const x=x0+Math.sin(drift+age*.035)*8,y=y0+age*.9;
+          if(polished && i%4===0){ctx.strokeStyle=snowColor;ctx.lineWidth=.65*unit;ctx.beginPath();for(let arm=0;arm<3;arm++){const a=arm*Math.PI/3,dx=Math.cos(a)*r*1.9,dy=Math.sin(a)*r*1.9;ctx.moveTo(x-dx,y-dy);ctx.lineTo(x+dx,y+dy);}ctx.stroke();}
+          else circle(ctx,x,y,r,snowColor);ctx.restore();}});
+      }
+    }
+    return particles;
+  }, {}, ralentiDepuisDuree(dureeMs));
+}
+function pereNoel(canvas: HTMLCanvasElement, dureeMs?: number) { return christmasParticles(canvas,"santa",dureeMs); }
+function cadeauxNoel(canvas: HTMLCanvasElement, dureeMs?: number) { return christmasParticles(canvas,"gifts",dureeMs); }
+function noel(canvas: HTMLCanvasElement, dureeMs?: number) { return christmasParticles(canvas,"all",dureeMs); }
 
 export const revealEffects: Record<RevealEffectName, (canvas: HTMLCanvasElement, dureeMs?: number) => Promise<void>> = {
   confettis, feuxArtifice, etincelles, eclairOrage, sakura, ondeChoc,
@@ -1199,4 +1523,5 @@ export const revealEffects: Record<RevealEffectName, (canvas: HTMLCanvasElement,
   supernova, matrice, bulleSavon, poussiereEtoiles, feuilleMorte, aurore, kaleidoscope, impulsion,
   trouNoir, eclatPrisme, nueeInsectes, vortexEncre, grelons, braises,
   feuArtificeMulti, ondeGravite, confettisCanon, meteores, bullesIrisees, eclairsChaine,
+  pereNoel, cadeauxNoel, noel,
 };

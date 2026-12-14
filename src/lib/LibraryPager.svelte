@@ -1,11 +1,11 @@
 <script lang="ts">
   import { ChevronLeft, ChevronRight, Layers } from '@lucide/svelte';
   import type { LibraryPage } from './library-page.mjs';
-  let { info, langue, onPage }: { info: Omit<LibraryPage<unknown>, 'items'>; langue: string; onPage: (page: number) => void } = $props();
+  let { info, langue, onPage, bottom = false }: { info: Omit<LibraryPage<unknown>, 'items'>; langue: string; bottom?: boolean; onPage: (page: number) => void } = $props();
   const en = $derived(langue === 'en');
 </script>
-<nav class="library-pager" aria-label={en ? 'Game pages' : 'Pages de jeux'}>
-  <div class="page-summary"><span class="pager-emblem" aria-hidden="true"><Layers size={18}/></span><div class="page-copy"><span class="range" aria-live="polite">{info.first}–{info.last} / {info.total} {en ? 'games' : 'jeux'}</span><div class="page-track" aria-hidden="true"><span style:width={`${info.total ? info.last / info.total * 100 : 0}%`}></span></div></div></div>
+<nav class="library-pager" aria-label={en ? (bottom ? 'Game pages, bottom' : 'Game pages, top') : (bottom ? 'Pages de jeux, bas' : 'Pages de jeux, haut')}>
+  <div class="page-summary"><span class="pager-emblem" aria-hidden="true"><Layers size={18}/></span><div class="page-copy"><span class="range" aria-live={bottom ? "off" : "polite"}>{info.first}–{info.last} / {info.total} {en ? 'games' : 'jeux'}</span><div class="page-track" aria-hidden="true"><span style:width={`${info.total ? info.last / info.total * 100 : 0}%`}></span></div></div></div>
   <div class="page-actions">
     <button type="button" aria-label={en ? 'Previous page' : 'Page précédente'} disabled={info.page === 0} onclick={() => onPage(info.page - 1)}><ChevronLeft size={17} /></button>
     <label class="page-number">

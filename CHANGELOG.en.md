@@ -1,3 +1,653 @@
+
+## Q87 — Crystal Evidence Workflow
+
+- Read-only generation of QA evidence references, without changing test statuses.
+
+## Q86 — Crystal Dependency Verification
+
+- Validate installed npm tool names and versions against package-lock.json; no dependency or feature change.
+
+## Q85 — Crystal Qualification Reliability
+
+- Readiness: actual npm version probe, project-local MSVC selection, conservative rejection of invalid marker. No application feature or dependency changes.
+
+## Q84 — Crystal Release Preparation
+
+- Readiness preflight, exclusive verified Cargo.lock backup, current Windows qualification guide. No application feature or dependency changes.
+
+## Q83 — Crystal Stability
+
+- One search/gallery request per artwork studio, stale responses discarded, IME and repeat-key guards. Refresh Windows startup state on focus and reject inconsistent write results. Updated README; no new dependencies.
+
+## Q82 — Crystal Final Polish
+
+- Adaptive details layout, explicit editing, uncropped cover, accessible targets and guarded URL Enter. No new dependencies. Windows qualification pending.
+
+## Q81 — Crystal Performance Review
+
+- Canvas/observer failure cleanup, stale resize callbacks ignored; regression concurrency bounded to 3 by default (1–4 override). No native performance claim.
+
+## 1.0.9-Q80 — Crystal Windows Startup
+
+- Optional per-user Windows startup registration, verified after explicit action; existing seasonal tray icon retained. Multi-artwork and rating/edit micro-interactions planned for 1.1.0, not implemented.
+
+## 1.0.9 Q79 — Crystal Community Feedback Review (2026-12-14)
+
+- Save the exact selected SteamGridDB artwork ID, show its source link in game details.
+- Clear provenance on replacement or removal; keep the independent Steam Store link. Native qualification pending.
+
+## 1.0.9 Q78 — Crystal Visual Refinement (2026-12-14)
+
+- Responsive artwork gallery; portrait ratio, format-aware columns, aligned actions and short-window scrolling. No dependency or schema changes. Native Windows qualification pending.
+
+## 1.0.9 Q77 — Crystal Artwork Studio (2026-12-14)
+
+- Native disclosure for manual artwork tools; clipboard operation reserved before asynchronous reads; stale URL response rejected; gallery selection checked; reconnect on rejected IGDB token. No dependency or data schema change. Windows qualification pending.
+
+## 1.0.9 Q76 — Crystal User Experience & IGDB (2026-12-14)
+
+- Maximized startup, compact header and icon-only theme shortcut.
+- Automatic startup draw mode, explicit preference in Settings and temporary home switch.
+- IGDB API search in the shared studio, personal session token and local cover import.
+
+## 1.0.9 Q75 — Crystal Data Integrity (2026-12-14)
+
+- Strict qualification: double inventory, reject temporary files and use stable file handles.
+- No change to user data formats or dependencies.
+- DEV-HUB: restored CRLF in DEV-AUTO.bat and updated the first-launch consent assertion.
+
+
+## 1.0.9 Q74 — Crystal Cover Safeguards (2026-12-13)
+
+- Cover removal tied to the exact confirmed image and game; replacement invalidates confirmation.
+- Guard concurrent actions and preserve a newly entered URL.
+- Q74 qualification; no dependency changes.
+
+## 1.0.9 Q73 — Crystal Search Consistency (2026-12-13)
+
+- Game details: invalidate cover search results and errors after editing the query, changing provider or leaving/re-entering edit mode; guard against A-B-A and stale responses.
+- Updated Windows QA and Q73 identity; no new dependencies.
+
+## 1.0.9 Q72 — Crystal Qualification Matrix (2026-12-13)
+
+- Windows QA: Q65–Q71 criteria included in the existing 36 rows; reject Q71 evidence and directly linked folders even with a trailing separator.
+- Feature freeze; no dependency or user data changes.
+
+## 1.0.9 Q71 — Crystal Final Verification (2026-12-13)
+
+- Steam: portrait header dimensions checked before automatic writes; transport errors omit sensitive URLs.
+- Feedback qualification review, tests and Q71 build identity.
+
+## 1.0.9 Q70 — Crystal Cover Intelligence (2026-12-13)
+
+- Bounded Steam portrait previews, stale search invalidation, guarded public-window opening and RAWG errors without credential URLs. No data or dependency changes.
+
+## 1.0.9 Q69 — Crystal Header & UI Harmony (2026-12-13)
+
+- Header: seasonal SVG hat, centered wide navigation, compact ribbon and softer divider.
+- Settings: stable icon tiles, full-width updates, responsive connections and masked keys with individual reveal.
+- Q68 feedback preserved; no new dependencies.
+
+## 1.0.9 Q68 — Crystal Community Feedback (2026-12-13)
+
+- Steam portrait assets, optional Steam Store association, visible cover removal and game rename.
+- Scrollable imports, direct TXT/CSV access, first-run theme, Sang & Or palette, highest collection badge.
+- NSIS per-machine, data location unchanged, GitHub Issues and IGDB website links. No API credentials, no new dependencies. Windows qualification pending.
+
+## 1.0.9 Q67 — Crystal Update Simplicity (2026-12-13)
+
+- Simplified Updates screen: essential actions visible; preferences, diagnostics, notes and technical stages collapsed. Download and qualification guards retained.
+
+## 1.0.9 Q66 — Crystal Manual Draw Refinement (2026-12-13)
+
+- Explicit manual draw cancellation, Escape, filter panel and focus restoration; no cancelled result saved.
+- IME-safe shortcuts, bilingual messages and clearer close guidance.
+- 8 additional tests, no dependency changes.
+
+## 1.0.9 Q65 — Crystal Manual Draw (2026-12-13)
+
+- Manual draw stop on the main button, saved Automatic/Manual choice.
+- Continuous SVG wheel, no JS timer or periodic sound; Eco, visibility and accessibility guards.
+- Single transaction after explicit stop; existing draw styles and reveal effects preserved.
+- Twelve new tests; Windows qualification pending.
+
+## 1.0.9 Q64 — Crystal Release Safeguards (2026-12-13)
+
+- Packaging: quarantine previous same-version binaries, SHA-256 collection without overwriting different files, staging and cleanup of new copies on handled failure.
+- Nine Q64 tests and updated Windows QA, no new dependencies.
+
+## 1.0.9 Q63 — Crystal DEV-HUB Preflight (2026-12-13)
+
+- DEV-HUB Sync: npm lock, manifest and Node runtime fingerprints; pending marker before install, ready only after success and npm ls.
+- Explicit dev/optional dependencies in Sync and qualification. No dependency changes.
+- Updated Windows QA and Q63 build identity.
+
+## 1.0.9 Q62 — Crystal Evidence Integrity (2026-12-13)
+
+- Qualification: reject directly linked evidence directories, recheck individual and paired receipts, stable read of the manual JSON dossier.
+- Seven new tests; Q62 identity, no dependency or rendering changes.
+
+## 1.0.9 Q61 — Crystal Qualification Hardening (2026-12-13)
+
+- Regression: root-relative paths, command length independent of workspace depth.
+- QA: final manual-evidence hash pass after build-pair verification.
+- Q61 identity, six new tests, no dependency or rendering changes.
+
+## 1.0.9 Q60 — Crystal Fullscreen Final Polish (2026-12-13)
+
+- Snow now paints over the header and content; one pointer-transparent viewport layer, native dialogs remain above it.
+- Shared motion policy with listener cleanup, no new timers or particles.
+- FR/EN help matches independent switches, Q60 Windows QA, Q59 evidence rejected.
+
+## 1.0.9 Q59 — Crystal Final Stabilisation (2026-12-13)
+
+- Better snowfall distribution with the same particle budget; adaptive light halos at narrow widths.
+- Clarified bilingual seasonal motion labels; preserved switches and stored values.
+- Updated Windows QA matrix, rejected Q58 receipts, no new dependencies.
+
+## 1.0.9 Q58 — Crystal Christmas Premium (2026-12-13)
+
+- Cleaner result: cover display is configured only in Settings → Appearance; game details and countdown remain.
+- Full-width responsive lights, 4–72 larger bulbs, at most four animated groups and all six patterns preserved.
+- Independent continuous snowfall, Santa or SVG sleigh with two reindeer, independently recurring passages.
+- Updated Windows QA, Q58 identity, unchanged dependencies.
+
+## 1.0.9 Q57 — Crystal Gold Release Readiness (2026-12-13)
+
+- Local QA: status counts per edition/mode and missing host fields.
+- Integrity: final build evidence re-verification after manual evidence traversal.
+- Q57 identity, proposed feature freeze; no visual changes.
+
+## 1.0.9 Q56 — Crystal Gold Prestige (2026-12-13)
+
+- Statistics: no premature 100%, proportional gauges, remaining counts and accessible labels.
+- Timeline: index bounded to visible draws, early exit and preserved ordering.
+- Qualification: Q56 identity and Windows QA updated.
+
+## 1.0.9 Q55 — Crystal Gold Masterpiece (2026-12-13)
+
+- Game details: challenge progress with remaining count, percentage without premature 100%, and accessible range semantics.
+- Shared counting without filter allocation; explicit zero hours visible; Enter guarded during IME composition.
+- Qualification: Q55 identity and Windows QA updated.
+
+## 1.0.9 Q54 — Crystal Gold Precision (2026-12-13)
+
+- Library, Backlog and global search: Latin accent-insensitive literal matching and canonical normalization, Japanese distinctions preserved.
+- Library and Backlog: clear command and input focus restoration.
+- Qualification: Q54 identity and Windows QA updated.
+
+## 1.0.9 Q53 — Crystal Gold Signature (2026-12-13)
+
+- Home: eligible / total count on collapsed active draw filters.
+- Draw animation: partial sampling of decorative names, skipped under reduced motion or hidden window, winner selection and commit unchanged.
+- Qualification: Q53 identity and Windows QA updated.
+
+## 1.0.9 Q52 — Crystal Gold Experience (2026-12-13)
+
+- Multi-draw result: responsive numbered cards, count and SVG chevron.
+- Alternatives resolved against current library; renames and deletions reflected, original order and primary session preserved.
+- Qualification: Q52 build identity and updated Windows test plan.
+
+## 1.0.9 Q51 — Crystal Gold Refinement (2026-12-13)
+
+- Crystal dropdowns: keyboard prefix search, repeated-initial cycling and event-driven expiry; explicit selection preserved.
+- IME: composition keys guarded, no new timer.
+- Qualification: Q51 build identity and updated Windows test plan.
+
+## 1.0.9 Q50 — Crystal Evolution Gold (2026-12-13)
+
+- Backlog: local reconciliation of status LEDs on class mutations; preserved rendering and visibility guards.
+- Diagnostic: stricter validation of native CPU counters; valid RAM remains available.
+- Qualification: Q50 build identity and updated Windows test plan.
+
+## 1.0.9 Q49 — Crystal Interface Excellence (2026-12-13)
+
+- Christmas: layered SVG tree, grouped ornament and star highlights, detailed gifts, adaptive snow crystal gradient; unchanged particle and animation budgets.
+- Qualification: Q49 build identity and updated Windows test plan.
+
+## 1.0.9 Q48 — Crystal Premium Harmony (2026-12-13)
+
+- Christmas: static eight-bulb SVG preview, palette and brightness, targeted reset of the four recipe fields without changing seasonal switches.
+- Qualification: Q48 build identity and updated Windows test plan.
+
+## 1.0.9 Q47 — Crystal Visual Harmony (2026-12-13)
+
+- Finishes: modified-field count, before/after preview value readout, release drafts equal to active settings.
+- Qualification: Q47 build identity and updated Windows test plan.
+
+## 1.0.9 Q46 — Crystal Experience Master (2026-12-12)
+
+- Motion: stop sheen when its tile or surface is removed, observe only during active sheen, guard stale callbacks.
+- Qualification: Q46 build identity and updated Windows QA.
+
+## 1.0.9 Q45 — Crystal Release Refinement (2026-12-12)
+
+- Theme Studio: search by name or ID, accent-insensitive matching, result count, active theme outside the filter, keyboard clearing and empty state. No settings save during filtering.
+- Qualification: Q45 build identity and updated Windows QA.
+
+## 1.0.9 Q44 — Crystal Final Experience (2026-12-12)
+
+- Material studio: per-group counts and scoped inheritance reset, preserving the global material, other zones and finishes. Disabled when already inherited.
+- Qualification: Q44 build identity and updated Windows QA.
+
+## 1.0.9 Q43 — Crystal Experience Consolidation (2026-12-12)
+
+- FX studio: clear preview feedback when switching modes or discarding a draft; guard stale controls.
+- Catalogue search: compile query terms once, skip empty-filter normalization, preserve bilingual results.
+- Qualification: Q43 build identity and updated Windows QA.
+
+## 1.0.9 Q42 — Crystal Release Convergence (2026-12-12)
+
+- Global search: no intermediate scans during IME composition, stale generation invalidation and deduplicated commit, static bilingual status.
+- Qualification: Q42 build identity and updated Windows QA.
+
+## 1.0.9 Q41 — Crystal Cover & Runtime Reliability (2026-12-12)
+
+- Covers: fix a race between pre-IPC abandonment and a new consumer for the same path; concurrency cap, FIFO and sharing retained.
+- Qualification: Q41 build identity and updated Windows QA.
+
+## 1.0.9 Q40 — Crystal Evolution Qualification (2026-12-12)
+
+- Qualification: installer inspection and SHA-256 share a single file handle, with observable mutation checks.
+- Parse inventories from the hashed bytes; active Q40 Windows QA procedure.
+
+## 1.0.9 Q39 — Crystal Ultimate Polish (2026-12-12)
+
+- Festive lights: stable SVG groups across visibility and motion permission changes.
+- Refined glass bulb silhouette and static highlights, unchanged shape and particle budget.
+
+## 1.0.9 Q38 — Crystal Signature (2026-12-12)
+
+- Badge dialog backdrop dismissal now requires a complete primary outside gesture; lifecycle and focus cleanup.
+- Unique achievement progress without temporary arrays; confirmation CSS consolidation with unchanged rendering.
+
+## 1.0.9 Q37 — Crystal Final Polish (2026-12-12)
+
+- Additive page/all-results selection, redundant commands disabled, selection outside filters preserved.
+- Pagination without redundant slices, single live announcement and distinct navigation landmarks.
+
+## 1.0.9 Q36 — Crystal Experience Plus (2026-12-12)
+
+- Shared Settings confirmation: four readable states, 280 ms success icon only after an observed acknowledged write, static studio status without duplicate live announcement.
+- WAAPI entrances, sheens and rings recheck system policy after setup; idempotent cleanup. No new permanent timers, dependency or migration.
+
+## 1.0.9 Q35 — Crystal Premium Experience (2026-12-12)
+
+- Premium/Ultra Wind: light/dark adaptive trails. Falling Leaves: skip fully offscreen painting without changing duration.
+- Finish studio: numeric differences and individual draft field restore. No new dependencies.
+
+## 1.0.9 Q34 — Crystal Motion Mastery (2026-12-12)
+
+- Sakura and Autumn: elapsed-time trajectories, 40 petals and 34 leaves retained, staggered exits and fade. Same target duration as Snow (600–9,600 ms, default 1,200 ms).
+- Reproducible audit of all 45 reveals: 675 compared cases, 645 untargeted cases identical. Effective target durations shown in FR/EN studio. No new dependencies.
+
+## 1.0.9 Q33 — Crystal Motion Precision (2026-12-12)
+
+- Snow: 55 time-based trajectories, gradual accumulation and final fade; bounded target duration of 600–9,600 ms (1,200 ms default) in all five profiles. Existing shapes and colors preserved, speed adapted.
+- Studio: effective Snow target duration in FR/EN; 44 other reveals and Christmas decor unchanged. No new timer or persistent field. Windows qualification pending.
+
+## 1.0.9 Q32 — Crystal Visual Excellence (2026-12-12)
+
+- Christmas decor: confirmed visibility before animation, observer disabled when not needed, both system preferences respected.
+- Premium/Ultra Snow and Christmas: theme-aware color, six-arm crystals in Snow. Existing budgets preserved, no migration; Windows qualification pending.
+
+## 1.0.9 Q31 — Crystal Motion & Visual Harmony (2026-12-12)
+
+- Motion Studio: 20 semantic static SVG glyphs for draw styles, replacing generic motifs and reused on the stage.
+- Separate Canvas FPS cap and DOM cadence labels; stop DOM draw animations in forced colours, before and during playback. No migration or new timer. Windows qualification pending.
+
+## 1.0.9 Q30 — Crystal Experience Refinement (2026-12-12)
+
+- Finishes: Subtle, Balanced, Luminous presets; independent local material preview, before/after comparison, 1% slider precision.
+- No migration or additional animation. Windows qualification remains pending.
+
+## 1.0.9 Q29 — Crystal Search Experience (2026-12-12)
+
+- Global search: actual library-scan progress, current platform, explicit cancellation and no per-library filtered-games array.
+- Stale generations cannot publish progress; order, filtering and pagination preserved. Windows qualification pending.
+
+## 1.0.9 Q28 — Crystal Release Integrity (2026-12-12)
+
+- Theme-switch sweep: idempotent disposal and visibility recheck.
+- Qualification: recheck source and receipts after pair and matrix verification. Windows qualification pending.
+
+## 1.0.9 Q27 — Crystal Performance & Release Readiness (2026-12-12)
+
+- Back to top: skip geometry queries when scroll position is sufficient.
+- Header sheen: disposal guard prevents a stale callback from restarting motion.
+- Diagnostic: recheck visibility before the first sample; updated native QA plan. Windows qualification pending.
+
+## 1.0.9 Q26 — Crystal Interface Consolidation (2026-12-12)
+
+- Menus: listener cleanup and guards against destruction during focus.
+- Import: cancelled gesture handling and rejection of secondary or keyboard backdrop clicks.
+- Data dialogs: idempotent disposal, no lingering listener after native opening fails. Windows qualification pending.
+
+## 1.0.9 Q25 — Crystal Cover Reliability (2026-12-12)
+
+- Covers: guard duplicate errors during native fallback and ignore events from disconnected images.
+- Reject unexpected fallback response formats; no repeated attempt after failure.
+- Preserve lazy loading, original aspect ratio and two concurrent native reads. Windows qualification pending.
+
+## 1.0.9 Q24 — Crystal Final Polish (2026-12-12)
+
+- Backlog: ignore DOM mutations unrelated to pulsing status badges; reconcile added and removed badges.
+- Navigation rail: guard observer callbacks after disposal.
+- Heatmap: consolidate CSS rules while preserving the expected rendering. Windows qualification remains pending.
+
+## 1.0.9 Q23 — Crystal Statistics (2026-12-12)
+
+- Global activity over 28, 91 or 182 days, total draws, active days and daily peak; period-relative intensity.
+- Achievement search and status filters, result count and empty state; hidden preferences preserved. Known unique IDs used for unlock thresholds; no revocation.
+- Corrected duration formatting, accessible controls and static CSS without extra loops. Windows qualification remains pending.
+
+## 1.0.9 Q22 — Crystal Update Experience (2026-12-12)
+
+- Received bytes, SHA-256 verification and file readiness shown separately; explicit stages, contextual failure and semantic contrast.
+- Empty download path rejected; additional guards during qualification.
+- Windows qualification remains pending.
+
+## 1.0.9 Q21 — Crystal Theme Harmony (2026-12-12)
+
+- Contrast-adjusted success and warning text across 24 themes; actionable Library, Backlog and Search empty states; shared static styling, focus and forced colors.
+- Windows qualification remains pending.
+
+## 1.0.9 Q20 — Crystal Motion Excellence (2026-12-12)
+
+- Safe stop and replacement during update/postDraw without stale frames.
+- Wind: 12 theme color reads reduced to 1. Autumn and Spiral: refined Premium/Ultra silhouettes.
+- Windows qualification pending.
+
+## 1.0.9 Q19 — Crystal Collection Experience (2026-12-12)
+
+- Bulk deletion restricted to confirmed IDs and original platform; explicit selection scope and select-current-page.
+- Backlog search, filter reset and additional-tag count; linear bulk-tag lookup.
+- Windows qualification pending.
+
+## 1.0.9 Q18 — Crystal Signature (2026-12-12)
+
+- Isolate material rims; refine actual Liquid Glass and Frosted gradients.
+- Coalesce menu geometry updates per frame and cancel on close. Improve long result titles and actions.
+- Windows qualification pending.
+
+## 1.0.9 Q17 — Crystal Atmosphere (2026-12-12)
+
+- Five palettes, three speeds and three brightness levels for the six festive light patterns; Q16 defaults retained, static swatches and cycle duration shown. Refined SVG sockets.
+- Liquid Glass, Frosted and Ember previews refined; Velvet reflection fixed.
+- Windows qualification pending.
+
+## 1.0.9 Q16 — Crystal Optical Excellence & Festive Programs (12/12/2026)
+
+- Six saved light patterns; one to four CSS groups, eight bulbs, fixed cable and refined reflections. Off-screen suspension, static and Eco preserved.
+- Refined Titanium, Crystal and Pearl Glass previews; matte Velvet avoids ambient cover bitmap, explicit show/hide label and modern result rim.
+- Windows qualification pending.
+
+## 1.0.9 Q15 — Crystal Materials & Festive Lights (12/12/2026)
+
+- Three additional materials Velvet, Pearl Glass and Ember, finishes, eleven zones, controls and result optics. Refined bilingual gallery.
+- Festive lights animate by default via two slow CSS phases independently from snowfall; static, Eco, visibility and accessibility respected.
+- Native Windows qualification pending.
+
+## 1.0.9 Q14 — Crystal Motion & Interface Refinement (12/12/2026)
+
+- Settings save feedback in both studios, retry, finite accessible confirmation.
+- Premium/Ultra Rainbow, Concentric waves and Kaleidoscope refinements.
+- Larger finish controls. Windows qualification pending.
+
+## 1.0.9 Q13 — Crystal Options Harmony (2026-12-11)
+
+- Draw: temporary selection, bilingual filters, navigation, audition without saving and explicit application for all 20 styles.
+- 45 distinct static SVG reveal glyphs, family motifs and consistent layout.
+- 662 Node tests, 7 CLI, 16 isolated Chromium layouts; Windows qualification pending.
+
+## 1.0.9 Q12 — Crystal Immersive Preview (2026-12-11)
+
+- Expanded/compact test stage, catalogue hidden on demand and filtered previous/next navigation.
+- Stop playback on layout change, guarded focus and category exit; one canvas and no implicit preference change.
+- 654 Node tests, 7 CLI tests; Windows qualification pending.
+
+## 1.0.9 Q11 — Crystal Reveal Studio (2026-12-11)
+
+- Separate Draw/Reveal catalogues, seven filterable families, bilingual search and result count.
+- Audition without saving, explicit Apply and revert to current effect; larger test stage, profile/duration, focus and explicit stop.
+- Stale callback protection, 646 Node and 7 CLI tests; Windows qualification pending.
+
+## 1.0.9 Q10 — Navigation & Draw Cover (2026-12-11)
+
+- Floating Back to top control with keyboard focus and reduced motion.
+- Persistent cover toggle directly in the draw result, always-accessible game details and missing-cover hint.
+- Responsive uncut artwork; ambient blur limited to Premium/Ultra except Soft Touch.
+- Native Windows qualification pending.
+
+## 1.0.9 Q09 — Christmas & Collection Polish (2026-12-11)
+
+- Larger festive ribbon, viewport-wide snow and clearer continuous-motion instructions; unchanged particle count.
+- Theme-aware native selectors, larger hit areas, visible focus and customized zone indication.
+- Six independent Library/Backlog sorts; A–Z default, retained per view during the app session, before pagination without modifying stored data.
+- Windows qualification pending.
+
+## 1.0.9 Q08 — Settings & Safe Close (2026-12-11)
+
+- Prevent stale settings writes after reentrant notification or disposal.
+- Recheck persistence and session risks before closing; retain final reservation.
+- Local tests and Q08 identity; Windows qualification pending.
+
+## 1.0.9 Q07 — Session Clock Stability (2026-12-11)
+
+- Guard stale timer callbacks and reentrant stops/refreshes.
+- Single session completion; suppress obsolete finish after stopping; deadline and cadence unchanged.
+- 620 regression tests and 7 CLI tests passed; Windows qualification pending.
+
+## 1.0.9 Q06 — Search & Window Stability (2026-12-11)
+
+- Protect search timers and window state RAF against stale callbacks.
+- Guard reentrant search status publications.
+- Six additional tests; 614/614 regression, 7/7 CLI; Windows qualification pending.
+
+## 1.0.9 Q05 — Pre-RC01 (2026-12-11)
+
+- Stable evidence hashing, final recheck and strict UTF-8 runtime dossier decoding.
+- Reorganized FR/EN user guides, separate changelogs, verified local links.
+- Q04 receipts rejected; 608 regression tests and 7 CLI tests. Windows qualification pending.
+
+## 1.0.9 Q04 — Distribution & Data Integrity (2026-12-11)
+
+- Integrity evidence rejects pending recovery markers and malformed UTF-8; stronger file/root stability checks.
+- Portable qualification checks the original hash and independent backup; unknown-target rollback scenario.
+- Q04 evidence identity and runtime matrix; native qualification pending.
+
+## 1.0.9 Q03 — Windows Qualification Preparation (2026-12-11)
+
+- Explicit runtime checks for Christmas, three icon opt-ins and performance diagnostics.
+- Accept a UTF-8 BOM in the manually edited runtime dossier; validate source inventory before creating pair destination.
+- 596 Node and 7 CLI tests passed. Native Windows qualification remains pending.
+
+## 1.0.9 Q02 — Qualification & Stability (2026-12-11)
+
+- Prevent queued RAF callbacks from restarting sampling after its deadline; cancel if the document is hidden before the last native sample or result publication.
+- Q02 build identity, updated Windows test plan and rejection of Q01 evidence. Native qualification pending.
+
+## 1.0.9 Q01 — Crystal Performance & Stability (2026-12-11)
+
+- Remove redundant blocking startup icon IPC.
+- Guard the performance diagnostic against stale callbacks and reentrant cancellation.
+- Build evidence bound to Q01; Windows qualification pending.
+
+## 1.0.9 B21 — Crystal Visual Final Polish (2026-12-11)
+
+- Aspect-preserving festive lights; responsive seasonal panels and consistent refresh button with visible focus.
+- Local settings, dialogs, materials and effects review. Windows qualification pending.
+
+## 1.0.9 B20 — Christmas Cinematic & Crystal Harmony (2026-12-11)
+
+- Sleigh, Santa details, beveled gifts and crystal snow in the seasonal reveals, Premium/Ultra.
+- Alternating snow drift, finite tree lights and grouped seasonal options.
+- Windows qualification pending.
+
+## 1.0.9 B19 — Christmas Magic & Windows Icon Studio (2026-12-11)
+
+- Light and dark festive window/taskbar, tray and dedicated desktop shortcut icons, independently opt-in.
+- Crystal snowflakes, tree highlights and festive light halos.
+- Native Windows qualification pending.
+
+## 1.0.9 B18 — Crystal Christmas & Settings Polish (10/12/2026)
+
+- Seasonal decorations: automatic in December, always on or off; independent snow, tree/gifts and lights; static, brief or optional continuous animation.
+- Three new Canvas reveals: Santa Claus, Christmas gifts and Christmas (snow, Santa and gifts). All 42 previous effects remain available. Optional seasonal override leaves the stored reveal preference intact.
+- Local configuration persistence; static Eco mode, reduced motion and forced colors respected. No new dependencies or external service.
+- About and Updates visual polish; B18 qualification identity. Windows qualification pending.
+
+## 1.0.9 B17 — Crystal Navigation & Dialog Harmony (10/12/2026)
+
+- Optical rims for tabs, menus and common dialogs; context menus follow their material zone.
+- Refined embers and gravity wave in Premium/Ultra, unchanged stroke counts.
+- Native qualification pending.
+
+## 1.0.9 B16 — Crystal Immersive Experience (10/12/2026)
+
+- Read-only detail cards, challenge progress rim and refined statistics and achievement surfaces.
+- Premium/Ultra soap bubble and stardust refinements, unchanged stroke counts.
+- Native qualification pending.
+
+## 1.0.9 B15 — Crystal Premium Interface (10/12/2026)
+
+- Independent optical card rims for the library and backlog.
+- Premium/Ultra confetti and shooting-star refinements, unchanged stroke counts.
+- Native qualification pending.
+
+## 1.0.9 B14 — Crystal Surface & Visual Depth (10/12/2026)
+
+- Adaptive Connections, Statuses and Data settings: headings, emblems and accessible controls.
+- Fallen leaves and Rain: Premium/Ultra refinements with unchanged stroke counts.
+- Native qualification pending.
+
+## 1.0.9 B13 — Crystal Interface & Cinematic FX (10/12/2026)
+
+- Adaptive two-pane notification center, counters next to alert matrix.
+- Black hole, Chain lightning and Sakura refined in Premium/Ultra.
+- Native qualification pending.
+
+## 1.0.9 B12 — Crystal Motion & Visual Harmony (2026-12-10)
+
+- Crystal finish sliders, preview and responsive controls.
+- Refined header sheen with temporary subscription cleanup.
+- Premium/Ultra Supernova and Meteor shower optics.
+- Native qualification pending.
+
+## 1.0.9 B11 — Crystal Optical Refinement (2026-12-10)
+
+- Six static timer optics, matte Soft Touch, preserved Classic and forced colours.
+- Premium/Ultra Bubbles and Laser highlights; unchanged timing and allocation budgets.
+- Native qualification pending.
+
+## 1.0.9 B10 — Crystal FX Signature (2026-12-10)
+
+- Six static FX family motifs in Settings.
+- Premium/Ultra optical details on Shock wave, Glass shards and Prism burst; other profiles unchanged.
+- B09 sorting retained. Native qualification pending.
+
+## 1.0.9 B09 — Crystal Collection Order & Material Studio (2026-12-10)
+
+- Natural A–Z ordering for Library and Backlog before filtering and pagination, without changing stored data.
+- Material Studio: three steps, three zone groups, eleven selectors and compact previews.
+- 542 Node tests, 7 CLI tests and 56 isolated Chromium layouts; native qualification pending.
+
+## 1.0.9 B08 — Crystal Visual Workbench (10/12/2026)
+
+- Two-pane draw/reveal workbench with sticky preview on wide windows and compact fallback.
+- Six distinct optical finishes on the existing finite sheen; Classic/Soft Touch preserved.
+- Visual priorities first; 536 Node tests, 7 CLI, isolated Chromium fixtures. Native qualification pending.
+
+## 1.0.9 B07 — Crystal Options & Reveal Polish (2026-12-10)
+
+- Three Settings groups, separate performance and animation studio sections, responsive grid and sample result.
+- Cancel both preview engines when leaving the category or unmounting.
+- Material-aware reveal polish; Classic retained, matte Soft Touch.
+- 533 Node and 7 CLI tests, static audit passed. Windows build and performance qualification pending.
+
+## 1.0.9 B06 — BETA Build Reproducibility (2026-12-09)
+
+- Preserve the supplied Cargo.lock in base qualification, locked validation and source inventory hash binding.
+- Signed migration resolves its own lock; B05 evidence rejected.
+- 527 Node tests, 7 CLI tests and static audit passed. Windows compilation, hardware measurements and publisher signatures pending. Visual rendering unchanged.
+
+## 1.0.9 B05 — BETA Native Cover & Release Readiness (2026-12-09)
+
+- Bounded local cover import and native fallback read (15 MiB plus one overflow detection byte); format and path checks preserved.
+- Encode Base64 directly into the final data URL; two new Rust tests awaiting native execution.
+- Updated Windows runtime matrix for 1.0.8 migration, resizing and Crystal settings; rejects B04 evidence.
+- Visual rendering unchanged; native qualification and hardware measurements remain pending.
+
+## 1.0.9 B04 — Beta Stabilization & IPC (2026-12-09)
+
+- Batch resize-related maximization queries per frame; suppress unchanged state and cancel on disposal.
+- Cancel cover reads before native dispatch when no consumers remain.
+- 516 Node tests, 7 CLI tests, Chromium RAF with simulated IPC. Native qualification and hardware measurements remain pending. B03 rendering unchanged.
+
+## 1.0.9 B03 — Crystal Stability & Refinement (2026-12-09)
+
+- Backlog: no animated LED observers or subscriptions in static mode; only eligible badges are tracked, including class changes.
+- Controls material extended to secondary previews and SteamGridDB actions, with improved forced-colors treatment.
+- 509 Node tests, 7 CLI tests, 384 material combinations and 24 B03 layouts; 288 Settings and 280 historical dialogs in isolated Chromium. Native qualification and hardware measurements remain pending.
+
+## 1.0.9 B02 — Crystal Controls & Motion Refinement (2026-12-09)
+
+- Eleventh material scope for shared primary buttons and switches, with local preview, global inheritance or explicit Classic. Preset-specific gradients and bevels, without an extra halo per control. Soft Touch disables the primary button sheen.
+- SVG confirmation rings: visibility and accessibility listeners exist only while the animation is active; released on completion, cancellation or destruction.
+- 504 Node tests, 7 CLI tests, 384 style combinations and 24 B02 layouts in isolated Chromium. 288 historical Settings layouts passed; dialog run timed out after nine completed dialog groups. Native Windows qualification and hardware measurements remain pending.
+
+## 1.0.9 B01 — Global Crystal Harmony (09/12/2026)
+
+Four optional global static finish controls, isolated local preview with explicit Apply, exact A12 defaults, Classic protection and deduplicated CSS writes. Optional Rust transport added; Windows qualification remains pending. 498 Node tests, 7 CLI tests, 384 style combinations and 48 isolated Chromium layouts.
+
+## 1.0.9 A12 — Global Optimization & Material Harmony (09/12/2026)
+
+Two independent material zones for Settings and common dialogs, single-pass home summary and allocation-free filtered count (no result array). 492 Node tests, 7 CLI tests, 384 material combinations and 216 isolated Chromium layouts; Windows build and hardware measurements pending.
+
+## 1.0.9 A11 — Crystal Performance Monitor (09/12/2026)
+
+Five-second on-demand diagnostic, Rust host CPU/working set (Win32 counters pending qualification), RAF cadence and maximum interval, FX budget and cleanup; external Windows script for observed process-tree CPU/RAM and per-engine GPU counters. 486 Node tests, 7 CLI tests, 112 isolated Chromium layouts; no native hardware measurements or Windows build.
+
+## 1.0.9 A10 — Notification Experience (09/12/2026)
+
+Eighth material scope for notifications and updates, conditional wide-screen layout, accessible close action, mouse-only hover pause, duplicate progress publications removed. 478 Node tests, 7 CLI tests, 1152 material cases and 84 isolated Chromium layouts. Windows qualification and hardware measurements remain pending.
+
+## 1.0.9 A09 — Crystal Achievements (09/12/2026)
+
+Seventh material zone for statistics/achievements, static SVG facets, adaptive activity/history layout, optimized counters and bounded timeline copying, indexed unlock dates. 472 Node tests, 384 material cases and 28 layouts in isolated Chromium. Windows builds and hardware measurements remain pending.
+
+## 1.0.9 A08 — Premium Collection (09/12/2026)
+
+Library/Backlog cards use scoped materials; sixth independent game detail zone, static matte outside Classic, fused search/status filter, adaptive detail layout. 466 Node tests, 384 material cases, 28 collection and 56 detail layouts in isolated Chromium. Windows builds and hardware measurements remain pending.
+
+## 1.0.9 A07 — Cinematic Draw & FX Optimization (2026-12-09)
+
+Separate FX simulation and drawing cadence in Eco/Balanced, bounded catch-up, cached accent reads and a responsive two-column draw result on wide screens. 460 Node tests, 7 CLI tests, 420 FX cases and 672 isolated Chromium layouts; Windows compilation and hardware profiling remain pending.
+
+## 1.0.9 A06 — Crystal Shell & Responsive UI (2026-12-09)
+
+Two additional material scopes (header and MotionDropdown selectors), independent global inheritance, dropdown wrapping with target-width placement and conditional writes. 454 Node tests, 7 CLI tests, 384 material cases, 48 menu cases, legacy T7X/T8A fixtures; Windows compilation and measurements pending.
+
+## 1.0.9 A05 — Motion Engine & Responsive Settings (09/12/2026)
+
+Responsive navigation for all eight Settings categories, wide-screen two-column cards, full-width studios, adaptive forms and status lists, viewport guard for 14 dialogs, game details/artwork studio adapt to short and wide windows. Delegated sheen subscriptions exist only during an effect; navigation rail avoids redundant style writes. 449 Node tests, 7 CLI, 288 settings layouts, 280 dialog cases, A03/A04 regression, real WAAPI in fixtures; Windows qualification and CPU/GPU/RAM measurements pending.
+
+## 1.0.9 A04 — Crystal Material Studio (2026-12-08)
+
+Eight material previews, independent presets for draw surfaces, library toolbars and backlog filters. Global inheritance, explicit Classic override, global reset; optional configuration without schema migration. Adaptive gallery preserves the A03 window fix. No new timers, dynamic blur or dependencies. QA: 444 Node tests, 7 CLI, 384 combinations and 14 layouts in isolated Chromium; A03 regression rerun. Native compilation and Windows measurements remain pending.
+
+## 1.0.9 A03 — Crystal Engine 2.0 & Adaptive Window (2026-12-08)
+
+Removed the content width cap when maximized; spacing density is independent from viewport width. Draw scene and collection/statistics grids adapt to large viewports. Eight static materials independent from themes (Classic default), optional saved preference, no dynamic blur. FX budgets unchanged. QA: 438 Node tests, 7 CLI tests, 84 resize configurations and 384 theme/material/contrast combinations in isolated Chromium. Native Windows maximize, full compilation and CPU/GPU/RAM measurements remain pending.
+
+## 1.0.9 A02 — Performance Engine 2.0 (2026-12-08)
+
+Five Canvas FX profiles (Classic, Eco, Balanced, Premium, Ultra), bounded update cadence/resolution/DPR, non-Classic offscreen cancellation, optional preference transported by Rust and preview cleanup. Classic and recipes remain unchanged. Eco/Balanced may slow frame-based recipes without affecting sessions. Removed phase history from both READMEs; full documentation review required before release. QA: 432 Node tests, 7 CLI tests, 210 recipe/profile combinations in isolated Chromium; native compilation and resource measurements pending.
+
+## 1.0.9 A01 — Crystal Foundation (2026-12-08)
+
+1.0.9 foundation: stable particle compaction, 1×1 idle canvas backing stores, forced-colors guard, single computed-style lookup for the FX palette and Classic material fallbacks. 425 Node regression tests, 7 CLI tests, 42 FX recipes and 48 Classic combinations in isolated Chromium; native compilation and performance measurements remain pending.
+
 ## 1.0.8 T8V — Windows Qualification & Corrections (08/12/2026)
 
 Fix header press motion and caption transitions in forced colors, preserve focus and disabled states, restrict hover to fine pointers. 419 Node tests; Windows qualification pending.

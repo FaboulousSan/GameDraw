@@ -2,19 +2,25 @@
   import { Languages, Monitor, Check } from "@lucide/svelte";
   import { onMount } from "svelte";
   import type { LangueApp } from "./i18n";
+  import type { ThemeName } from "./types";
+  import { THEME_ORDER, THEME_LABELS, themePreviewStyle } from "./themes";
 
   let {
     detectedLang,
     currentLang,
+    currentTheme,
     errorMessage = null,
     onChoose,
   } = $props<{
     detectedLang: LangueApp;
     currentLang: LangueApp;
+    currentTheme: ThemeName;
     errorMessage?: string | null;
-    onChoose: (langue: LangueApp) => void | Promise<void>;
+    onChoose: (langue: LangueApp, theme: ThemeName) => void | Promise<void>;
   }>();
 
+  // svelte-ignore state_referenced_locally
+  let selectedTheme = $state<ThemeName>(currentTheme);
   const detectionLabel = $derived(
     detectedLang === "fr" ? "Français / French" : "English / Anglais"
   );
@@ -48,13 +54,18 @@
       <strong>{detectionLabel}</strong>
     </div>
 
+    <div class="first-theme">
+      <label for="first-theme-select">Thème / Theme</label>
+      <div class="first-theme-row"><span class="first-theme-swatch" style={themePreviewStyle(selectedTheme)} aria-hidden="true"></span><select id="first-theme-select" class="gd-native-select" bind:value={selectedTheme}>{#each THEME_ORDER as theme}<option value={theme}>{THEME_LABELS[theme]}</option>{/each}</select></div>
+      <small>Modifiable dans Options → Apparence / Change in Settings → Appearance</small>
+    </div>
     <div class="language-choices" role="group" aria-label="Choix de la langue / Language selection">
       <button
         type="button"
         class="language-choice"
         class:active={currentLang === "fr"}
         aria-pressed={currentLang === "fr"}
-        onclick={() => void onChoose("fr")}
+        onclick={() => void onChoose("fr", selectedTheme)}
       >
         <span class="flag" aria-hidden="true">🇫🇷</span>
         <span class="choice-text"><strong>Français</strong><small>Interface en français</small></span>
@@ -65,7 +76,7 @@
         class="language-choice"
         class:active={currentLang === "en"}
         aria-pressed={currentLang === "en"}
-        onclick={() => void onChoose("en")}
+        onclick={() => void onChoose("en", selectedTheme)}
       >
         <span class="flag" aria-hidden="true">🇬🇧</span>
         <span class="choice-text"><strong>English</strong><small>English interface</small></span>
@@ -81,6 +92,11 @@
   </dialog>
 
 <style>
+  .first-theme { display:grid; gap:6px; margin:12px 0; text-align:left; }
+  .first-theme-row { display:flex; align-items:center; gap:8px; min-width:0; }
+  .first-theme-row select { flex:1; min-width:0; }
+  .first-theme-swatch { width:32px; height:32px; border:1px solid var(--border); border-radius:8px; flex:none; background:var(--preview-accent,var(--accent)); }
+  .first-theme small { color:var(--muted); }
   .language-dialog {
     position: relative;
     width: min(620px, calc(100vw - 28px));
@@ -221,7 +237,7 @@
   }
 
   /* T8L — opaque satin and faceted choice controls */
-  .language-dialog { position:fixed; inset:0; max-height:calc(100dvh - 28px); overflow:auto; overscroll-behavior:contain; padding:clamp(16px,4vw,32px); background:linear-gradient(145deg,var(--studio-top,var(--card)),var(--studio-bottom,var(--card))); color:var(--studio-text,var(--text)); box-shadow:0 12px 28px var(--studio-shadow,#0002),0 28px 64px #0005,inset 0 1px color-mix(in srgb,var(--text) 16%,transparent); }
+  .language-dialog { position:fixed; inset:0; max-height:calc(100dvh - 28px); overflow:auto; overscroll-behavior:contain; padding:clamp(16px,4vw,32px); background:var(--gd-material-panel,linear-gradient(145deg,var(--studio-top,var(--card)),var(--studio-bottom,var(--card)))); color:var(--studio-text,var(--text)); box-shadow:0 12px 28px var(--studio-shadow,#0002),0 28px 64px #0005,inset 0 1px color-mix(in srgb,var(--text) 16%,transparent); }
   .language-dialog::backdrop { background:#0009; }
   .language-icon,.language-detected,.language-choice { background:var(--input); color:var(--studio-text,var(--text)); box-shadow:inset 0 1px color-mix(in srgb,var(--text) 12%,transparent),0 3px 8px var(--studio-shadow,#0002); }
   .language-icon { color:var(--studio-ink,var(--accent)); border-color:var(--studio-outline,var(--accent)); }

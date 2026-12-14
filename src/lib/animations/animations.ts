@@ -43,14 +43,16 @@ class AnimationScope {
   private intervals = new Set<number>();
   private observer: MutationObserver | undefined;
   private media = typeof window.matchMedia === "function" ? window.matchMedia("(prefers-reduced-motion: reduce)") : undefined;
+  private forced = typeof window.matchMedia === "function" ? window.matchMedia("(forced-colors: active)") : undefined;
   private watchdog: number | undefined;
   private check = () => {
-    if (!this.container.isConnected || document.hidden || this.media?.matches) this.cancel();
+    if (!this.container.isConnected || document.hidden || this.media?.matches || this.forced?.matches) this.cancel();
   };
   constructor(private container: HTMLElement, duration: number) {
     try {
       document.addEventListener("visibilitychange", this.check);
       this.media?.addEventListener("change", this.check);
+      this.forced?.addEventListener("change", this.check);
       this.observer = new MutationObserver(this.check);
       this.observer.observe(document.documentElement, { childList: true, subtree: true });
       this.watchdog = window.setTimeout(() => this.cancel(), Math.min(60000, duration + 4000));
@@ -88,6 +90,7 @@ class AnimationScope {
     this.observer?.disconnect();
     document.removeEventListener("visibilitychange", this.check);
     this.media?.removeEventListener("change", this.check);
+    this.forced?.removeEventListener("change", this.check);
   }
 }
 const activeScopes = new WeakMap<HTMLElement, AnimationScope>();

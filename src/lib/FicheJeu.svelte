@@ -1,11 +1,16 @@
 <script lang="ts">
   import { createSettingsSaveTracker, type SettingsSaveStatus } from "./settings-save";
-  import { parsePlayHours, challengeProgress } from "./game-detail";
+  import { parsePlayHours, challengeSummary } from "./game-detail";
   import { drawResultMotion } from "./theme-motion.mjs";
   import { motionDuration } from "./ui-motion";
   import { accentForeground } from "./themes";
   import { sameCoverSearch, type CoverSearchIdentity } from "./cover-source";
   import CoverImage from "./CoverImage.svelte";
+  import SteamCoverPreview from "./SteamCoverPreview.svelte";
+  import { steamStoreLink } from "./steam-cover";
+  import { isPublicSteamGridPage, steamGridArtworkId, steamGridArtworkIdFromPage, steamGridArtworkLink } from "./steamgriddb-search";
+  import { openUrl } from "@tauri-apps/plugin-opener";
+  import { effectiveMaterial } from "./materials";
   import MenuContextuel from "./MenuContextuel.svelte";
   import type { ActionMenu } from "./menu-contextuel";
   import { Trash2, X, FolderOpen, Search, Loader2, Heart, Plus, ListChecks, SquareCheck, Square, Award, ExternalLink, Pencil, Check, Download } from "@lucide/svelte";
@@ -51,7 +56,7 @@
   let gameSaveState = $state<SettingsSaveStatus>("idle");
   let configSaveState = $state<SettingsSaveStatus>("idle");
   let hoursInvalid = $state(false);
-  const progress = $derived(challengeProgress(game.defis));
+  const progress = $derived(challengeSummary(game.defis));
   const gameWrites = createSettingsSaveTracker(
     ({ patch, target }: { patch: Partial<Game>; target: { gameId: string; platformId: string } }) => onSave(patch, target),
     status => { gameSaveState = status; });
@@ -77,11 +82,40 @@
   // départ pratique (nom du jeu), l'utilisateur doit ensuite pouvoir taper
   // sa propre recherche sans qu'elle soit réécrasée si `game` se met à jour.
   let rechercheRawg = $state(game.nom);
+  // svelte-ignore state_referenced_locally
+  let titreSaisi = $state(game.nom);
+  let renameBusy = $state(false);
+  let removeArmed = $state<{ gameId: string; platformId: string; cover: string } | null>(null);
+  const removalCurrent = $derived(removeArmed !== null && removeArmed.gameId === game.id && removeArmed.platformId === platformId && removeArmed.cover === game.cover);
+  function armRemoveCover() {
+    if (!alive || mode !== "edition" || telechargementEnCours || sgdbPanelOpen || compositeActive() || !game.cover) return;
+    removeArmed = { gameId: game.id, platformId, cover: game.cover };
+  }
+  let linkedSteam = $derived(steamStoreLink(game.steamAppId));
+  let linkedArtwork = $derived(game.cover ? steamGridArtworkLink(game.steamGridArtworkId) : null);
+  async function renommerJeu() {
+    const nom = titreSaisi.trim();
+    if (!nom || nom === game.nom || renameBusy) return;
+    renameBusy = true;
+    const previousName = game.nom;
+    try { await persistGame({ nom }); titreSaisi = nom; if (rechercheRawg === previousName) { rechercheRawg = nom; invalidateCoverResults(); } } catch { /* existing save status */ }
+    finally { renameBusy = false; }
+  }
+  async function retirerJaquette() {
+    if (!alive || mode !== "edition" || telechargementEnCours || sgdbPanelOpen || compositeActive()) return;
+    const target = removeArmed;
+    removeArmed = null;
+    if (!target || target.gameId !== game.id || target.platformId !== platformId || target.cover !== game.cover) return;
+    telechargementEnCours = true; messageCover = null; erreurRawg = null;
+    try { await persistGame({ cover: null }, { gameId: target.gameId, platformId: target.platformId }); }
+    catch (e) { erreurRawg = String(e); }
+    finally { telechargementEnCours = false; }
+  }
   type SourceCover = "rawg" | "steam";
 
   const SOURCES_INFO: Record<SourceCover, { label: string; aideFr: string; aideEn: string; needsKey: boolean }> = {
     steam: { label: "Steam", aideFr: "Jeux Steam/PC uniquement, aucune clé requise.", aideEn: "Steam/PC games only, no API key required.", needsKey: false },
-    rawg: { label: "RAWG", aideFr: "Toutes plateformes, clé API requise.", aideEn: "All platforms, API key required.", needsKey: true },
+    rawg: { label: "RAWG", aideFr: "Illustrations RAWG (souvent horizontales), clé API requise.", aideEn: "RAWG artwork (often landscape), API key required.", needsKey: true },
   };
 
   // Seules les sources activées dans Options > Connexion sont proposées ici.
@@ -105,13 +139,30 @@
   );
   let resultatsRawg = $state<RawgGame[] | null>(null);
   let resultIdentity = $state<CoverSearchIdentity | null>(null);
+  // An equal query is not necessarily the same request (A → B → A).
+  // Keep the in-flight request bounded; invalidate its publication, not its IPC.
+  let coverSearchEpoch = 0;
+  function invalidateCoverResults() {
+    coverSearchEpoch++;
+    resultIdentity = null;
+    resultatsRawg = null;
+    erreurRawg = null;
+  }
+  function toggleEditMode() {
+    if (telechargementEnCours) return;
+    invalidateCoverResults();
+    removeArmed = null;
+    mode = mode === "consultation" ? "edition" : "consultation";
+    hoursInvalid = false;
+  }
   const searchIdentity = (): CoverSearchIdentity => ({ source: sourceCover, query: rechercheRawg.trim(), gameId: game.id, platformId });
-  const resultsCurrent = $derived(sameCoverSearch(resultIdentity, searchIdentity()));
+  const resultsCurrent = $derived(sameCoverSearch(resultIdentity, searchIdentity()) && config.sourcesCoverActives[sourceCover]);
   let rawgEnCours = $state(false);
   let telechargementEnCours = $state(false);
   let erreurRawg = $state<string | null>(null);
   let messageCover = $state<string | null>(null);
   let sgdbPanelOpen = $state(false);
+  let studioSource = $state<"steam" | "steamgriddb" | "igdb">("steam");
   let coverMenu = $state<{ x: number; y: number; actions: ActionMenu[] } | null>(null);
   let pulseNote = $state(false);
   let pulseTimeout: ReturnType<typeof setTimeout> | null = null;
@@ -145,7 +196,8 @@
   }
 
   async function choisirFichierLocal() {
-    if (telechargementEnCours) return;
+    if (!alive || telechargementEnCours || sgdbPanelOpen || compositeActive()) return;
+    removeArmed = null;
     erreurRawg = null;
     messageCover = null;
     telechargementEnCours = true;
@@ -171,14 +223,24 @@
   // HF5 : recherche SteamGridDB dans un vrai atelier interne qui reste ouvert
   // même sans clé API. Aucune nouvelle WebView ni fermeture automatique.
   function chercherSteamGridDB() {
+    if (!alive || telechargementEnCours || sgdbPanelOpen || compositeActive()) return;
+    removeArmed = null;
+    studioSource = config.sourcesCoverActives.steamgriddb ? "steamgriddb" : config.sourcesCoverActives.steam ? "steam" : "steamgriddb";
     sgdbPanelOpen = true;
     erreurRawg = null;
     messageCover = null;
   }
 
-  async function imageSteamGridDBAppliquee(path: string, target: { gameId: string; platformId: string }) {
-    await persistGame({ cover: path }, target);
-    messageCover = tr(config.langue, "Jaquette SteamGridDB enregistrée.", "SteamGridDB cover saved.");
+  function chercherIGDB() {
+    if (!config.sourcesCoverActives.igdb || !alive || telechargementEnCours || sgdbPanelOpen || compositeActive()) return;
+    chercherSteamGridDB();
+    if (sgdbPanelOpen) studioSource = "igdb";
+  }
+
+  async function imageSteamGridDBAppliquee(path: string, target: { gameId: string; platformId: string }, steamAppId?: number, artworkId?: string) {
+    const id = steamGridArtworkId(artworkId);
+    await persistGame({ cover: path, ...(steamStoreLink(steamAppId) ? { steamAppId } : {}), ...(id ? { steamGridArtworkId: id } : {}) }, target);
+    messageCover = tr(config.langue, "Jaquette enregistrée depuis l’atelier.", "Artwork studio cover saved.");
   }
 
   // Coller directement l'URL d'une image trouvée sur le web (clic droit sur
@@ -187,21 +249,24 @@
   // la recherche via fenêtre intégrée.
   async function utiliserUrlCollee() {
     const url = urlCollee.trim();
-    if (!url || telechargementEnCours) return;
+    if (!url || !alive || telechargementEnCours || sgdbPanelOpen || compositeActive()) return;
     if (!/^https?:\/\//i.test(url)) {
       erreurRawg = tr(config.langue, "L’adresse doit commencer par http:// ou https://", "The address must start with http:// or https://");
       return;
     }
+    removeArmed = null;
     telechargementEnCours = true;
     erreurRawg = null;
     messageCover = null;
     try {
       await withComposite(async () => {
       const target = { gameId: game.id, platformId };
-      const chemin = await api.downloadCover(target.platformId, target.gameId, url);
-      await persistGame({ cover: chemin }, target);
+      const imageUrl = isPublicSteamGridPage(url) ? await api.steamgriddbPublicGridImage(url) : url;
+      const chemin = await api.downloadCover(target.platformId, target.gameId, imageUrl);
+      const artworkId = steamGridArtworkIdFromPage(url);
+      await persistGame({ cover: chemin, ...(artworkId ? { steamGridArtworkId: artworkId } : {}) }, target);
       messageCover = tr(config.langue, "Jaquette téléchargée et enregistrée.", "Cover downloaded and saved.");
-      urlCollee = "";
+      if (urlCollee.trim() === url) urlCollee = "";
       });
     } catch (e) {
       erreurRawg = `${tr(config.langue, "Téléchargement impossible", "Download failed")} : ${e}`;
@@ -211,9 +276,10 @@
   }
 
   async function rechercherCouverture(sourceForcee?: SourceCover) {
-    if (rawgEnCours || telechargementEnCours || !alive) return;
+    if (rawgEnCours || telechargementEnCours || !alive || mode !== "edition") return;
     const source = sourceForcee ?? sourceCover;
     const query = rechercheRawg.trim();
+    if (!config.sourcesCoverActives[source]) return;
     if (!query || (SOURCES_INFO[source].needsKey && !aUneCle(source))) {
       erreurRawg = !query
         ? tr(config.langue, "Indique le nom d’un jeu à rechercher.", "Enter a game name to search.")
@@ -222,11 +288,10 @@
     }
     sourceCover = source;
     const requested = searchIdentity();
-    const current = () => alive && mode === "edition" && sameCoverSearch(requested, searchIdentity());
-    resultIdentity = null;
+    invalidateCoverResults();
+    const epoch = coverSearchEpoch;
+    const current = () => alive && mode === "edition" && sameCoverSearch(requested, searchIdentity()) && epoch === coverSearchEpoch && config.sourcesCoverActives[source];
     rawgEnCours = true;
-    erreurRawg = null;
-    resultatsRawg = null;
     try {
       const found = source === "rawg"
         ? await api.rawgSearch(config.rawgApiKey.trim(), query)
@@ -240,10 +305,11 @@
   }
 
   async function utiliserResultat(resultat: RawgGame) {
-    if (!alive || mode !== "edition" || rawgEnCours || telechargementEnCours || !resultsCurrent || !resultIdentity || !resultatsRawg?.includes(resultat)) return;
+    if (!alive || mode !== "edition" || rawgEnCours || telechargementEnCours || sgdbPanelOpen || compositeActive() || !resultsCurrent || !resultIdentity || !resultatsRawg?.includes(resultat)) return;
     const source = resultIdentity.source;
     const target = { gameId: resultIdentity.gameId, platformId: resultIdentity.platformId };
-    if (!resultat.coverUrl && source !== "steam") return;
+    if (!config.sourcesCoverActives[source] || (!resultat.coverUrl && source !== "steam")) return;
+    removeArmed = null;
     telechargementEnCours = true;
     erreurRawg = null;
     messageCover = null;
@@ -252,7 +318,7 @@
       const chemin = source === "steam"
         ? await api.downloadSteamCover(target.platformId, target.gameId, resultat.id)
         : await api.downloadCover(target.platformId, target.gameId, resultat.coverUrl!);
-      await persistGame({ cover: chemin }, target);
+      await persistGame({ cover: chemin, ...(source === "steam" && steamStoreLink(resultat.id) ? { steamAppId: resultat.id } : {}) }, target);
       messageCover = tr(config.langue, "Jaquette téléchargée et enregistrée.", "Cover downloaded and saved.");
       resultatsRawg = null;
       });
@@ -264,58 +330,59 @@
   }
 
   async function supprimer() {
+    if (!alive || telechargementEnCours || renameBusy || sgdbPanelOpen || compositeActive()) return;
     const confirme = await confirmer(config.langue === "en" ? `Delete “${game.nom}” from the library?` : `Supprimer « ${game.nom} » de la bibliothèque ?`);
-    if (confirme && alive) onDelete();
+    if (confirme && alive && !telechargementEnCours && !renameBusy && !sgdbPanelOpen && !compositeActive()) onDelete();
   }
 
   function ouvrirMenuJaquette(event: MouseEvent) {
     event.preventDefault();
     event.stopPropagation();
+    if (!alive || telechargementEnCours || sgdbPanelOpen || compositeActive()) return;
     const actions: ActionMenu[] = [
       { label: tr(config.langue, "Modifier la fiche", "Edit game details"), icone: Pencil,
-        action: () => { mode = "edition"; } },
+        action: () => { if (mode === "consultation") toggleEditMode(); } },
       { label: tr(config.langue, "Choisir une image locale…", "Choose a local image…"), icone: FolderOpen,
-        groupe: tr(config.langue, "Jaquette", "Cover"), action: () => { mode = "edition"; void choisirFichierLocal(); } },
+        groupe: tr(config.langue, "Jaquette", "Cover"), action: () => { if (mode === "consultation") toggleEditMode(); void choisirFichierLocal(); } },
       { label: tr(config.langue, "Rechercher sur SteamGridDB…", "Search SteamGridDB…"), icone: Search,
-        action: () => { mode = "edition"; chercherSteamGridDB(); } },
+        action: () => { if (mode === "consultation") toggleEditMode(); chercherSteamGridDB(); } },
     ];
     if (game.cover) actions.push({
       label: tr(config.langue, "Retirer la jaquette de cette fiche…", "Remove this game's cover…"),
-      icone: Trash2, danger: true, separateurAvant: true, action: async () => {
-        const ok = await confirmer(tr(config.langue,
-          `Retirer la jaquette de « ${game.nom} » ? Le jeu sera conservé.`,
-          `Remove the cover from “${game.nom}”? The game will be kept.`));
-        if (ok && alive) saveDetails({ cover: null });
+      icone: Trash2, danger: true, separateurAvant: true, action: () => {
+        if (!telechargementEnCours && alive) { if (mode === "consultation") toggleEditMode(); armRemoveCover(); }
       },
     });
     coverMenu = { x: event.clientX, y: event.clientY, actions };
   }
 
   function requestClose() {
-    if (!sgdbPanelOpen && !compositeActive()) onClose();
+    if (!telechargementEnCours && !renameBusy && !sgdbPanelOpen && !compositeActive()) onClose();
   }
 </script>
 
 <!-- Dialogue natif dans la top-layer, pas un div fixe dépendant d'un conteneur défilant. -->
 <dialog bind:this={ficheDialog} class="fiche-dialog" aria-label={game.nom}
   oncancel={(e) => { e.preventDefault(); if (coverMenu) coverMenu = null; else requestClose(); }}>
-  <div class="fiche glass">
+  <div class="fiche glass" class:fiche-editing={mode === "edition"}>
     <div class="fiche-toolbar">
       <div class="fiche-toolbar-heading">
-        <span class="fiche-emblem" aria-hidden="true"><svg viewBox="0 0 32 32" fill="none"><rect x="4" y="4" width="24" height="24" rx="8" stroke="currentColor" opacity=".4"/><path d="M10 12h12l3 8-3 3-5-4h-2l-5 4-3-3zM11 16h6m-3-3v6m6-4h.1m2 3h.1" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+        <span class="fiche-emblem gd-emblem" aria-hidden="true"><svg viewBox="0 0 32 32" fill="none"><rect x="4" y="4" width="24" height="24" rx="8" stroke="currentColor" opacity=".4"/><path d="M10 12h12l3 8-3 3-5-4h-2l-5 4-3-3zM11 16h6m-3-3v6m6-4h.1m2 3h.1" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
         <div class="fiche-toolbar-copy"><span class="fiche-toolbar-label">{tr(config.langue, "Fiche du jeu", "Game details")} · {game.nom}</span><span class="fiche-mode">{mode === "edition" ? tr(config.langue, "Édition", "Editing") : tr(config.langue, "Consultation", "Overview")}</span></div>
       </div>
       <div class="fiche-toolbar-buttons">
     <button
       class="crayon"
-      onclick={() => { mode = mode === "consultation" ? "edition" : "consultation"; hoursInvalid = false; }}
+      onclick={toggleEditMode}
+      disabled={telechargementEnCours}
       aria-pressed={mode === "edition"}
       aria-label={mode === "consultation" ? tr(config.langue, "Modifier", "Edit") : tr(config.langue, "Terminer la modification", "Finish editing")}
       title={mode === "consultation" ? tr(config.langue, "Modifier", "Edit") : tr(config.langue, "Terminer la modification", "Finish editing")}
     >
       {#if mode === "consultation"}<Pencil size={16} strokeWidth={2.2} />{:else}<Check size={16} strokeWidth={2.2} />{/if}
+      <span class="fiche-edit-label">{mode === "consultation" ? tr(config.langue, "Modifier", "Edit") : tr(config.langue, "Terminer", "Done")}</span>
     </button>
-    <button class="fermer" type="button" onclick={requestClose} aria-label={tr(config.langue, "Fermer la fiche", "Close game details")} title={tr(config.langue, "Fermer (Échap)", "Close (Escape)")}><X size={20} strokeWidth={2.2} /></button>
+    <button class="fermer" type="button" disabled={telechargementEnCours || renameBusy} onclick={requestClose} aria-label={tr(config.langue, "Fermer la fiche", "Close game details")} title={tr(config.langue, "Fermer (Échap)", "Close (Escape)")}><X size={20} strokeWidth={2.2} /></button>
       </div>
     </div>
     <div class="fiche-save-strip" class:save-error={gameSaveState === "error" || configSaveState === "error"}>
@@ -337,17 +404,27 @@
         <!-- Intercepter le clic droit : le menu WebView2 « Inspecter » n’a pas sa place sur une jaquette. -->
         <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
         <div class="cover-cadre" oncontextmenu={ouvrirMenuJaquette} role="group" aria-label={tr(config.langue, "Jaquette : clic droit pour les actions", "Cover: right-click for actions")}>
-          <CoverImage path={game.cover} alt={game.nom} variant="detail" />
+          <CoverImage path={game.cover} alt={game.nom} variant="detail" ambient={effectiveMaterial(config.material, config.materialOverrides, "detail") === "classic"} />
         </div>
         {#if mode === "edition"}
         <button class="action-cover" onclick={choisirFichierLocal} disabled={telechargementEnCours}>
           <FolderOpen size={15} strokeWidth={2.2} />
           {tr(config.langue, "Choisir un fichier", "Choose a file")}
         </button>
+        {#if game.cover}
+          {#if removalCurrent}
+            <p class="aide-source">{tr(config.langue, "Retirer cette jaquette ? Le jeu est conservé.", "Remove this cover? The game is kept.")}</p>
+            <button type="button" class="action-cover" disabled={telechargementEnCours} onclick={retirerJaquette}>{tr(config.langue, "Confirmer le retrait", "Confirm removal")}</button>
+            <button type="button" class="action-cover secondaire" onclick={() => removeArmed = null}>{tr(config.langue, "Annuler", "Cancel")}</button>
+          {:else}
+            <button type="button" class="action-cover secondaire" disabled={telechargementEnCours} onclick={armRemoveCover}><Trash2 size={15}/>{tr(config.langue, "Retirer la jaquette", "Remove cover")}</button>
+          {/if}
+        {/if}
         <button class="action-cover secondaire" onclick={chercherSteamGridDB} disabled={telechargementEnCours}>
           <Search size={15} strokeWidth={2.2} />
-          {tr(config.langue, "Atelier SteamGridDB · rechercher des images", "SteamGridDB studio · find artwork")}
+          {tr(config.langue, "Rechercher sur SteamGridDB", "Search SteamGridDB")}
         </button>
+        {#if config.sourcesCoverActives.igdb}<button type="button" class="action-cover secondaire" disabled={telechargementEnCours} onclick={chercherIGDB}><Search size={15}/>{tr(config.langue,"Rechercher sur IGDB","Search IGDB")}</button>{/if}
         <p class="aide-source">
           {tr(config.langue,
             "Avec clé : choisissez un jeu puis une jaquette parmi plusieurs images. Sans clé : navigateur, fichier local ou URL directe, dans le même atelier.",
@@ -360,7 +437,7 @@
             aria-label={tr(config.langue, "Adresse de la jaquette", "Cover address")}
             placeholder={tr(config.langue, "Coller l’adresse d’une image…", "Paste an image address…")}
             bind:value={urlCollee}
-            onkeydown={(e) => e.key === "Enter" && utiliserUrlCollee()}
+            onkeydown={(e) => { if (e.key === "Enter" && !e.isComposing && e.keyCode !== 229 && !telechargementEnCours && urlCollee.trim()) { e.preventDefault(); void utiliserUrlCollee(); } }}
           />
           <button class="action-cover" onclick={utiliserUrlCollee} disabled={!urlCollee.trim() || telechargementEnCours}>
             {#if telechargementEnCours}<Loader2 size={15} strokeWidth={2.2} class="spin" />{:else}<Download size={15} strokeWidth={2.2} />{/if}
@@ -375,7 +452,7 @@
         {:else}
           <div class="choix-source">
             {#each sourcesDisponibles as s}
-              <button class="source-btn" class:active={sourceCover === s} disabled={rawgEnCours || telechargementEnCours} onclick={() => { sourceCover = s; resultatsRawg = null; resultIdentity = null; erreurRawg = null; }}>
+              <button class="source-btn" class:active={sourceCover === s} disabled={rawgEnCours || telechargementEnCours} onclick={() => { sourceCover = s; invalidateCoverResults(); }}>
                 {SOURCES_INFO[s].label}
               </button>
             {/each}
@@ -388,7 +465,7 @@
             </p>
           {:else}
             <div class="recherche-rawg">
-              <input type="text" aria-label={tr(config.langue, "Nom à rechercher", "Name to search")} placeholder={tr(config.langue, "Nom à rechercher", "Name to search")} bind:value={rechercheRawg} onkeydown={(e) => e.key === "Enter" && rechercherCouverture()} />
+              <input type="text" aria-label={tr(config.langue, "Nom à rechercher", "Name to search")} placeholder={tr(config.langue, "Nom à rechercher", "Name to search")} bind:value={rechercheRawg} oninput={invalidateCoverResults} onkeydown={(e) => e.key === "Enter" && !e.isComposing && rechercherCouverture()} />
               <button class="action-cover" onclick={() => rechercherCouverture()} disabled={rawgEnCours || telechargementEnCours}>
                 {#if rawgEnCours}<Loader2 size={15} strokeWidth={2.2} class="spin" />{:else}<Search size={15} strokeWidth={2.2} />{/if}
                 {tr(config.langue, "Rechercher", "Search")}
@@ -397,7 +474,7 @@
               <div class="resultats-rawg">
                 {#each resultatsRawg as r (r.id)}
                   <button class="resultat" onclick={() => utiliserResultat(r)} disabled={(!r.coverUrl && sourceCover !== "steam") || telechargementEnCours}>
-                    {#if r.coverUrl}<CoverImage path={r.coverUrl} alt={r.nom} variant="preview" />{/if}
+                    {#if sourceCover === "steam"}<span class="steam-result-preview">{#key `${r.id}:${r.coverUrl ?? ""}`}<SteamCoverPreview appId={r.id} preferred={r.coverUrl} alt={r.nom} langue={config.langue}/>{/key}</span>{:else if r.coverUrl}<CoverImage path={r.coverUrl} alt={r.nom} variant="preview" />{/if}
                     <span>{r.nom}</span>
                   </button>
                 {/each}
@@ -421,6 +498,17 @@
 
       <div class="colonne-info" in:fly={{ x: 8, duration: motionDuration(200), delay: motionDuration(45) }}>
         <h2>{game.nom}</h2>
+        {#if mode === "edition"}
+          <label class="eyebrow" for="gd-game-name">{tr(config.langue, "Nom du jeu", "Game title")}</label>
+          <div class="coller-url rename-row"><input id="gd-game-name" type="text" bind:value={titreSaisi} disabled={renameBusy} onkeydown={(e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); void renommerJeu(); } }} />
+            <button type="button" class="action-cover" onclick={renommerJeu} disabled={renameBusy || !titreSaisi.trim() || titreSaisi.trim() === game.nom}><Check size={15}/>{tr(config.langue, "Renommer", "Rename")}</button></div>
+        {/if}
+        {#if linkedSteam || linkedArtwork}
+          <div class="game-source-links">
+            {#if linkedSteam}<button type="button" class="action-cover secondaire" onclick={() => { if (linkedSteam) void openUrl(linkedSteam).catch(e => { erreurRawg = String(e); }); }}><ExternalLink size={15}/>{tr(config.langue, "Page Steam du jeu", "Game's Steam page")}</button>{/if}
+            {#if linkedArtwork}<button type="button" class="action-cover secondaire" onclick={() => { if (linkedArtwork) void openUrl(linkedArtwork).catch(e => { erreurRawg = String(e); }); }}><ExternalLink size={15}/>{tr(config.langue, "Jaquette SteamGridDB", "SteamGridDB artwork")}</button>{/if}
+          </div>
+        {/if}
 
         <p class="eyebrow">{tr(config.langue, "Statut", "Status")}</p>
         <div class="badges">
@@ -495,12 +583,13 @@
 
         <p class="eyebrow eyebrow-icone">
           <ListChecks size={13} strokeWidth={2.2} />
-          {tr(config.langue, "Défis", "Challenges")} {#if game.defis.length > 0}({game.defis.filter((d) => d.complete).length}/{game.defis.length}){/if}
+          {tr(config.langue, "Défis", "Challenges")} {#if progress.total > 0}({progress.done}/{progress.total}){/if}
         </p>
-        {#if game.defis.length > 0}
-          <div class="fiche-progress" role="group" aria-label={tr(config.langue, "Progression des défis", "Challenge progress")}>
+        {#if progress.total > 0}
+          <div class="fiche-progress" class:all-done={progress.remaining === 0} role="progressbar" aria-label={tr(config.langue, "Progression des défis", "Challenge progress")} aria-valuemin={0} aria-valuemax={progress.total} aria-valuenow={progress.done} aria-valuetext={`${progress.done} / ${progress.total} · ${progress.percent}%`}>
             <svg viewBox="0 0 44 44" aria-hidden="true" use:drawResultMotion={progress.ratio === 1}><circle cx="22" cy="22" r="17" fill="none" stroke="var(--border)" stroke-width="4"/><circle data-result-ring cx="22" cy="22" r="17" pathLength="1" stroke-dasharray={`${progress.ratio} ${1 - progress.ratio}` } stroke="currentColor" fill="none" stroke-width="4" stroke-linecap="round" transform="rotate(-90 22 22)" opacity={progress.done ? 1 : 0}/></svg>
-            <div><strong>{progress.done} / {progress.total}</strong><span>{tr(config.langue, "Défis terminés", "Challenges completed")}</span></div>
+            <div class="fiche-progress-copy"><strong>{progress.done} / {progress.total}</strong><span>{tr(config.langue, "Défis terminés", "Challenges completed")}</span><span>{progress.remaining === 0 ? tr(config.langue, "Tous les défis terminés", "All challenges completed") : `${tr(config.langue, "Restants", "Remaining")} : ${progress.remaining}`}</span></div>
+            <strong class="fiche-progress-percent">{progress.percent}%</strong>
           </div>
           <div class="liste-defis">
             {#each game.defis as defi (defi.id)}
@@ -522,7 +611,7 @@
             aria-label={tr(config.langue, "Nouveau défi", "New challenge")}
             placeholder={tr(config.langue, "Nouveau défi (ex. Terminer en difficile)", "New challenge (e.g. Finish on hard)")}
             bind:value={nouveauDefi}
-            onkeydown={(e) => e.key === "Enter" && ajouterDefiLocal()}
+            onkeydown={(e) => e.key === "Enter" && !e.isComposing && e.keyCode !== 229 && ajouterDefiLocal()}
           />
           <button class="btn-ajout-defi" onclick={ajouterDefiLocal} disabled={!nouveauDefi.trim()} aria-label={tr(config.langue, "Ajouter le défi", "Add challenge")}>
             <Plus size={16} strokeWidth={2.2} />
@@ -572,12 +661,12 @@
             </label>
           {/if}
 
-          <button class="supprimer" onclick={supprimer}>
+          <button class="supprimer" disabled={telechargementEnCours || renameBusy} onclick={supprimer}>
             <Trash2 size={15} strokeWidth={2.2} />
             {tr(config.langue, "Supprimer le jeu", "Delete game")}
           </button>
         {:else}
-          {#if game.heuresJouees}
+          {#if game.heuresJouees != null}
             <div class="champ">
               <span class="eyebrow">{tr(config.langue, "Temps de jeu", "Play time")}</span>
               <p class="valeur-lecture">{game.heuresJouees} h</p>
@@ -621,6 +710,7 @@
   {#if sgdbPanelOpen}
     <SteamGridDBPanel
       initialQuery={rechercheRawg.trim() || game.nom}
+      initialSource={studioSource}
       {config}
       {platformId}
       gameId={game.id}
@@ -629,6 +719,8 @@
     />
   {/if}
 <style>
+  .game-source-links { display:flex; flex-wrap:wrap; gap:8px; min-width:0; }
+  .game-source-links .action-cover { width:auto; max-width:100%; min-width:0; }
   .fiche-dialog {
     position: fixed; inset: 0; margin: auto; padding: 0; border: 0;
     width: min(960px, calc(100vw - 18px)); max-width: none;
@@ -641,7 +733,7 @@
     max-height:none; overflow:hidden; padding:0; animation:fiche-glow .24s var(--ui-ease); }
   .fiche-toolbar { flex:none; position:relative; z-index:3; display:flex; align-items:center;
     justify-content:space-between; gap:10px; padding:10px 14px;
-    background:linear-gradient(145deg,var(--studio-top,var(--card)),var(--studio-bottom,var(--card)));
+    background:var(--gd-material-panel,linear-gradient(145deg,var(--studio-top,var(--card)),var(--studio-bottom,var(--card))));
     border-bottom:1px solid var(--border); min-height:51px; }
   .fiche-toolbar-label { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
     color:var(--text); font-size:.85rem; font-weight:750; }
@@ -694,6 +786,7 @@
     background: color-mix(in srgb, var(--accent) 25%, transparent);
   }
   .valeur-lecture {
+    overflow-wrap:anywhere;
     color: var(--text);
     font-size: 0.85rem;
     margin: 0;
@@ -707,7 +800,7 @@
     gap: var(--space-4);
     min-width: 0;
   }
-  @media (min-width: 520px) {
+  @media (min-width: 640px) {
     .colonnes {
       grid-template-columns: 180px minmax(0, 1fr);
     }
@@ -745,6 +838,8 @@
     margin-top: 6px;
   }
   .coller-url .action-cover { width:auto; flex:none; }
+  .rename-row { flex-wrap:wrap; }
+  .coller-url.rename-row input { flex:1 1 160px; min-width:0; }
   .coller-url input {
     flex: 1;
     min-width: 0;
@@ -863,9 +958,10 @@
   .resultat:hover:not(:disabled) {
     background: color-mix(in srgb, var(--accent) 15%, transparent);
   }
+  .steam-result-preview { display:block; width:32px; height:44px; flex:none; }
   .resultat :global(.gamedraw-cover-image) {
     width: 32px;
-    height: 32px;
+    height: 44px;
     object-fit: contain;
     border-radius: 4px;
     flex-shrink: 0;
@@ -1038,9 +1134,11 @@
     gap: 4px;
   }
 
-  .fiche-progress { display:flex; gap:10px; align-items:center; padding:8px 12px; border:1px solid var(--border); border-radius:12px; background:linear-gradient(145deg,var(--studio-top,var(--card)),var(--studio-bottom,var(--input))); }
+  .fiche-progress { display:flex; flex-wrap:wrap; gap:10px; align-items:center; padding:8px 12px; border:1px solid var(--border); border-radius:12px; background:linear-gradient(145deg,var(--studio-top,var(--card)),var(--studio-bottom,var(--input))); }
   .fiche-progress svg { width:44px; height:44px; color:var(--studio-ink,var(--accent)); flex:none; }
-  .fiche-progress div { display:grid; gap:3px; }
+  .fiche-progress-copy { display:grid; gap:3px; flex:1 1 100px; min-width:0; overflow-wrap:anywhere; }
+  .fiche-progress .fiche-progress-percent { margin-inline-start:auto; font-size:1.28rem; color:var(--studio-ink,var(--accent)); }
+  .fiche-progress.all-done .fiche-progress-percent, .fiche-progress.all-done svg { color:var(--studio-success-ink,var(--success)); }
   .fiche-progress strong { font-variant-numeric:tabular-nums; color:var(--text); }
   .fiche-progress span { color:var(--muted); font-size:.76rem; }
   .liste-defis {
@@ -1064,6 +1162,8 @@
   }
   .texte-defi {
     flex: 1;
+    min-width:0;
+    overflow-wrap:anywhere;
     font-size: 0.85rem;
     color: var(--text);
   }
@@ -1137,11 +1237,78 @@
   }
   @media (forced-colors: active) {
     .badge[aria-pressed="true"], .marqueur-coeur[aria-pressed="true"], .crayon[aria-pressed="true"] { forced-color-adjust:none; background:Highlight!important; color:HighlightText!important; border-color:Highlight!important; }
-    .fiche-progress svg { color:CanvasText; }
+    .fiche-progress { border-color:CanvasText; }
+    .fiche-progress svg, .fiche-progress.all-done svg, .fiche-progress .fiche-progress-percent, .fiche-progress.all-done .fiche-progress-percent { color:CanvasText; }
   }
   @media (max-width: 620px) {
     .fiche-dialog { width:calc(100vw - 10px); height:calc(100dvh - 10px); border-radius:12px; }
     .fiche-scroll { padding:12px; scrollbar-gutter:auto; }
     .fiche-toolbar { padding:8px 12px; }
   }
+
+  /* A05: keep content and commands reachable in short/snap windows. */
+  @media (max-height:480px) {
+    .fiche { overflow-y:auto; overscroll-behavior:contain; }
+    .fiche-scroll { flex:none; overflow:visible; }
+    .fiche-toolbar { flex-wrap:wrap; }
+  }
+  @media (min-width:1500px) and (min-height:760px) {
+    .fiche-dialog { width:min(1200px,calc(100vw - 32px)); height:min(920px,calc(100dvh - 32px)); }
+    .colonnes { grid-template-columns:minmax(220px, min(30%, 320px)) minmax(0,1fr); }
+  }
+
+
+  /* Q82 — a stable, readable detail surface; no new animation or filtered layer. */
+  .fiche-toolbar-heading { flex:1 1 0; }
+  .fiche-toolbar-buttons { flex-shrink:0; gap:6px; }
+  .fiche-edit-label { font:600 .8rem var(--font-body); white-space:nowrap; }
+  .fiche-toolbar .crayon,.fiche-toolbar .fermer { min-width:40px; min-height:40px; border-radius:10px; }
+  .fiche-toolbar .crayon { gap:7px; padding:6px 12px; }
+  .fiche-toolbar .crayon[aria-pressed="true"] { background:var(--accent); color:var(--on-accent); border-color:var(--accent); }
+  .fiche-scroll { container-type:inline-size; }
+  .colonnes { grid-template-columns:minmax(0,1fr); align-items:start; }
+  .colonne-cover .cover-cadre { max-width:260px; align-self:center; }
+  .colonne-cover .coller-url { display:grid; grid-template-columns:minmax(0,1fr); gap:6px; }
+  .colonne-cover .coller-url .action-cover { width:100%; }
+  .action-cover,.source-btn,.resultat,.supprimer,.fiche-retry { min-height:40px; line-height:1.35; }
+  .action-cover,.source-btn,.resultat,.marqueur-coeur { overflow-wrap:anywhere; min-width:0; }
+  .action-cover :global(svg),.marqueur-coeur :global(svg),.crayon :global(svg),.fermer :global(svg) { flex:none; }
+  .resultat > span:last-child { min-width:0; overflow-wrap:anywhere; }
+  .colonne-info h2 { margin-inline-end:0; line-height:1.2; }
+  .ligne-note-eyebrow,.choix-icone,.etoiles { flex-wrap:wrap; gap:4px; }
+  .etoile,.swatch-icone,.case-defi,.retirer-defi,.btn-ajout-defi { min-width:36px; min-height:36px; display:grid; place-items:center; border-radius:8px; }
+  .badge,.marqueur-coeur { min-height:36px; }
+  .fiche :is(button,input,textarea,select):focus-visible { outline:2px solid var(--studio-outline,var(--accent)); outline-offset:2px; }
+  .fiche button:disabled { cursor:not-allowed; opacity:.55; }
+  @container (min-width:560px) {
+    .colonnes { grid-template-columns:minmax(176px, 30%) minmax(0,1fr); }
+    .fiche-editing .colonnes { grid-template-columns:minmax(220px, 36%) minmax(0,1fr); }
+    .colonne-cover .cover-cadre { max-width:100%; align-self:stretch; }
+  }
+  @container (min-width:900px) {
+    .colonnes { grid-template-columns:minmax(220px, 30%) minmax(0,1fr); }
+    .fiche-editing .colonnes { grid-template-columns:minmax(260px, 34%) minmax(0,1fr); }
+    .colonne-cover .coller-url { grid-template-columns:minmax(0,1fr) auto; }
+    .colonne-cover .coller-url .action-cover { width:auto; }
+  }
+  .fiche-editing .colonne-cover .cover-cadre { max-width:min(100%, 220px); align-self:center; }
+  @media (max-width:480px) {
+    .fiche-toolbar .crayon { padding:4px; }
+    .fiche-edit-label { display:none; }
+    .fiche-toolbar { gap:6px; }
+  }
+  @media (max-height:480px) {
+    .resultats-rawg { max-height:none; overflow:visible; }
+  }
+  @media (hover:none) or (pointer:coarse) {
+    .etoile,.swatch-icone,.case-defi,.retirer-defi,.btn-ajout-defi,.fiche-toolbar .crayon,.fiche-toolbar .fermer { min-width:44px; min-height:44px; }
+  }
+  @media (prefers-reduced-motion:reduce),(forced-colors:active) {
+    .fiche,.badge,.marqueur-coeur,.etoiles.pulse .etoile :global(svg),.etoile,.fiche .crayon { animation:none; transition:none; transform:none; }
+  }
+  @media (forced-colors:active) {
+    .fiche :is(button,input,textarea,select):focus-visible { outline-color:Highlight; }
+    .etoile[aria-pressed="true"],.source-btn.active,.swatch-icone.actif { outline:2px solid Highlight; outline-offset:-2px; }
+  }
+
 </style>

@@ -43,6 +43,8 @@
     <span class="notice-mode"><SlidersHorizontal size={14}/>{mode === "custom" ? t("Personnalisé", "Custom") : t(modes.find(m=>m.id===mode)?.fr ?? "",modes.find(m=>m.id===mode)?.en ?? "")}</span>
   </header>
   <div class="notice-panel" aria-busy={saving}>
+    <div class="notice-workbench">
+    <div class="notice-quick">
     <h3>{t("Modes rapides", "Quick modes")}</h3>
     <p>{t("Un clic pour régler les trois événements. Affine ensuite chaque canal indépendamment.", "Set all three events in one click. Fine-tune each channel independently below.")}</p>
     <div class="notice-modes" use:noticeModeMotion role="group" aria-label={t("Modes de notification", "Notification modes")}>
@@ -60,15 +62,8 @@
       <svg viewBox="0 0 120 46" preserveAspectRatio="none" class="notice-route-svg" fill="none"><path class:route-active={counts.internal > 0} d="M1 23H32Q48 23 48 10H119"/><path class:route-active={counts.windows > 0} d="M1 23H32Q48 23 48 36H119"/></svg>
       <div class="notice-route-dest"><span class:route-enabled={counts.internal > 0}><LayoutGrid size={14}/> GameDraw</span><span class:route-enabled={counts.windows > 0}><Monitor size={14}/> Windows</span></div>
     </div>
-    <div class="notice-summary" aria-label={t("Canaux configurés", "Configured channels")}>
-      {#each channels as channel (channel.id)}
-        <div class="notice-summary-item">
-          <div class="notice-summary-label"><span>{#if channel.id === "internal"}<LayoutGrid size={15}/>{:else}<Monitor size={15}/>{/if}{t(channel.fr,channel.en)}</span><strong>{counts[channel.id]}/3</strong></div>
-          <div class="notice-summary-track" aria-hidden="true">{#each [0,1,2] as segment}<span class:filled={segment < counts[channel.id]}></span>{/each}</div>
-          <small>{t("Événements configurés", "Configured events")}</small>
-        </div>
-      {/each}
     </div>
+    <div class="notice-custom">
     <div class="notice-section-head"><h3>{t("Personnaliser les alertes", "Customize alerts")}</h3><span>{t("6 réglages indépendants", "6 independent settings")}</span></div>
     <div class="notice-matrix">
       <div class="notice-matrix-head" aria-hidden="true"><span>{t("Événement", "Event")}</span><span>GameDraw</span><span>Windows</span></div>
@@ -83,6 +78,17 @@
           {/each}
         </div>
       {/each}
+    </div>
+    <div class="notice-summary" aria-label={t("Canaux configurés", "Configured channels")}>
+      {#each channels as channel (channel.id)}
+        <div class="notice-summary-item">
+          <div class="notice-summary-label"><span>{#if channel.id === "internal"}<LayoutGrid size={15}/>{:else}<Monitor size={15}/>{/if}{t(channel.fr,channel.en)}</span><strong>{counts[channel.id]}/3</strong></div>
+          <div class="notice-summary-track" aria-hidden="true">{#each [0,1,2] as segment}<span class:filled={segment < counts[channel.id]}></span>{/each}</div>
+          <small>{t("Événements configurés", "Configured events")}</small>
+        </div>
+      {/each}
+    </div>
+    </div>
     </div>
     <p class="notice-footnote">{t("Les alertes de sécurité et confirmations restent visibles. Les effets et sons de fin de session et de succès suivent le canal GameDraw ; les sons de tirage gardent leur réglage. La recherche de mises à jour reste indépendante.", "Safety alerts and confirmations stay visible. Session and achievement effects and sounds follow the GameDraw channel; draw sounds keep their setting. Update checks remain independent.")}</p>
     {#if saving}<p role="status">{t("Enregistrement…", "Saving…")}</p>{/if}
@@ -158,4 +164,32 @@
   @keyframes notice-entrance { from {opacity:0; transform:translateX(-12px)} to {opacity:1; transform:none} } @keyframes notice-emblem { from {opacity:.55;transform:scale(.88)} to {opacity:1;transform:none} }
   @media(max-width:520px) { .notice-matrix-head,.notice-row { grid-template-columns:minmax(0,1fr) minmax(0,62px) minmax(0,62px); gap:4px; padding:8px 6px; } .notice-event-icon { display:none; } .notice-mode-card { padding:9px; } .notice-mode-desc { font-size:.74rem; } }
   @media(prefers-reduced-motion:reduce) { .notice-hero::before,.notice-emblem,.notice-check { animation:none; } .notice-mode-card,.notice-summary-track span { transition:none; } .notice-mode-card:hover:not(:disabled) { transform:none; } }
+  /* B13 — keep settings together on compact windows and use actual panel width. */
+  .notice-studio { container-type:inline-size; }
+  .notice-workbench,.notice-quick,.notice-custom { display:grid; gap:11px; min-width:0; align-content:start; }
+  .notice-custom { border-top:1px solid var(--border); padding-top:12px; }
+  .notice-custom .notice-section-head { margin-top:0; }
+  .notice-mode-card { min-height:94px; }
+  .notice-mode-icon { border:1px solid color-mix(in srgb,var(--accent) 25%,var(--border)); box-shadow:inset 0 1px color-mix(in srgb,var(--text) 12%,transparent); }
+  .notice-mode-card.chosen .notice-mode-icon { background:color-mix(in srgb,var(--accent) 20%,var(--card)); }
+  .notice-quick .notice-modes { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .notice-switch { min-height:44px; }
+  @container (min-width:880px) {
+    .notice-workbench { grid-template-columns:minmax(0,1fr) minmax(0,1.08fr); gap:clamp(16px,2vw,28px); align-items:start; }
+    .notice-custom { border-top:0; padding-top:0; border-inline-start:1px solid var(--border); padding-inline-start:clamp(16px,2vw,28px); }
+  }
+  @container (max-width:350px) {
+    .notice-quick .notice-modes { grid-template-columns:minmax(0,1fr); }
+    .notice-mode-card { min-height:0; grid-template-columns:34px minmax(0,1fr); align-items:center; padding-inline-end:34px; }
+    .notice-mode-card .notice-mode-icon { grid-row:1/3; }
+    .notice-mode-card .notice-mode-title,.notice-mode-card .notice-mode-desc { grid-column:2; }
+    .notice-matrix-head,.notice-row { grid-template-columns:minmax(0,1fr) minmax(0,54px) minmax(0,54px); gap:4px; padding:8px 5px; }
+    .notice-event-icon { display:none; }
+    .notice-route { grid-template-columns:32px minmax(0,1fr) minmax(0,92px); padding:7px; }
+    .notice-route-origin { width:32px; height:32px; }
+  }
+  @media(forced-colors:active) {
+    .notice-custom,.notice-mode-icon { border-color:CanvasText; box-shadow:none; }
+    .notice-mode-card.chosen { outline:2px solid Highlight; outline-offset:-3px; }
+  }
 </style>

@@ -1,8 +1,11 @@
 <script lang="ts">
   import { motionDuration, motionScrollBehavior, motionNavigation, motionHeader, motionView, prefersReducedMotion } from "./lib/ui-motion";
   import { drawResultMotion } from "./lib/theme-motion.mjs";
+  import { resolveDrawAlternatives } from "./lib/draw-result";
   import { drawAvailability } from "./lib/draw-availability";
+  import { createManualDrawGate } from "./lib/manual-draw.mjs";
   import CoverImage from "./lib/CoverImage.svelte";
+  import BackToTop from "./lib/BackToTop.svelte";
   import WindowControls from "./lib/WindowControls.svelte";
   import UpdateNotification from "./lib/UpdateNotification.svelte";
   import { onMount, untrack, tick } from "svelte";
@@ -25,17 +28,20 @@
   import ConfirmDialog from "./lib/ConfirmDialog.svelte";
   import Toast from "./lib/Toast.svelte";
   import { canReplaceToast, createToastLifetime } from "./lib/toast-lifetime";
+  import type { CollectionSort } from "./lib/library-page.mjs";
   import BibliothequeView from "./lib/BibliothequeView.svelte";
   import BacklogView from "./lib/BacklogView.svelte";
   import StatistiquesView from "./lib/StatistiquesView.svelte";
   import RechercheGlobaleView from "./lib/RechercheGlobaleView.svelte";
   import FicheJeu from "./lib/FicheJeu.svelte";
+  import ChristmasDecor from "./lib/ChristmasDecor.svelte";
+  import { normalizeChristmas, christmasActive, christmasReveal, christmasIcons, observeChristmasVisibility } from "./lib/christmas";
   import OptionsView from "./lib/OptionsView.svelte";
   import LanguageSetupDialog from "./lib/LanguageSetupDialog.svelte";
   import UpdatesFirstRunDialog from "./lib/UpdatesFirstRunDialog.svelte";
-  import type { AppConfig, Platform, GameLibrary, DrawSession, Historique, Badges, Game, ThemeName, OngletMasquable } from "./lib/types";
+  import type { AppConfig, Platform, GameLibrary, DrawSession, Historique, Badges, ThemeName, OngletMasquable } from "./lib/types";
   import { BLOCS_RECAP, DEFAULT_CONFIG, EMPTY_SESSION, EMPTY_HISTORIQUE, EMPTY_BADGES, SCHEMA_VERSION, objectifEnMinutes } from "./lib/types";
-  import { drawFromLibrary, sampleNames, drawMultiple, appliquerFiltres, FILTRES_VIDES, filtresActifs, type FiltresTirage } from "./lib/draw";
+  import { drawFromLibrary, sampleNames, drawMultiple, appliquerFiltres, compterFiltres, compterRecap, FILTRES_VIDES, filtresActifs, type FiltresTirage } from "./lib/draw";
   import { modifierJeu, supprimerJeu, importerLignes } from "./lib/library";
   import { packsAImporter, type PackInclusId } from "./lib/catalogues-complets";
   import { drawAnimations, clearAnimationNodes } from "./lib/animations/animations";
@@ -43,11 +49,25 @@
   import { particlesRunning, stopParticles } from "./lib/effects/engine";
   import { computeRemainingMs, computeEndsAt, countdownPhase, formatDuration, remainingPercent, segmentPercent, sessionGameName } from "./lib/session";
   import { applyDensite } from "./lib/densite";
-  import { calculerStatsPourBadges, badgesDebloquables, nouveauxBadges, BADGE_DEFINITIONS, LABELS_PALIER } from "./lib/badges";
+  import { applyMaterial, applyMaterialOverrides, applyMaterialFinish, effectiveMaterial } from "./lib/materials";
+  import { badgeProgress } from "./lib/stats-presentation";
+  import { calculerStatsPourBadges, badgesDebloquables, nouveauxBadges, BADGE_DEFINITIONS, LABELS_PALIER, highestCollectionBadge } from "./lib/badges";
 
   import { notificationChannels } from "./lib/notification-preferences";
 
   let config = $state<AppConfig>(DEFAULT_CONFIG);
+  let manualDrawOverride = $state<boolean | null>(null);
+  const christmas = $derived(normalizeChristmas(config.christmas));
+  let seasonalDate = $state(new Date());
+  $effect(() => {
+    if (christmas.mode !== "auto") return;
+    const refresh = () => { seasonalDate = new Date(); };
+    refresh();
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    return () => { window.removeEventListener("focus", refresh); document.removeEventListener("visibilitychange", refresh); };
+  });
+  const resultMaterial = $derived(effectiveMaterial(config.material, config.materialOverrides, "draw"));
   let availableUpdate = $state<GithubRelease | null>(null);
   let focusUpdates = $state(0);
   let startupCheckEpoch = 0;
@@ -152,11 +172,51 @@
   let library = $state<GameLibrary | null>(null);
   let session = $state<DrawSession>(EMPTY_SESSION);
   let loading = $state(true);
+  const seasonalEnabled = $derived(!loading && christmasActive(christmas.mode, seasonalDate));
+  const seasonalMotionEnabled = $derived(seasonalEnabled && config.fxPerformanceProfile !== "eco" && christmas.motion !== "static" && (christmas.snow || christmas.tree || christmas.santa !== "off" || (christmas.garland && christmas.garlandAnimated)));
+  let seasonalVisible = $state(false);
+  $effect(() => {
+    if (!seasonalMotionEnabled) { seasonalVisible = false; return; }
+    return observeChristmasVisibility(document, value => { seasonalVisible = value; });
+  });
+  let desktopIconStatus = $state("");
+  let iconStatus = $state("");
+  let iconRetry = $state(0);
+  // Serialize native changes and skip obsolete queued requests. No periodic polling.
+  let iconQueue: Promise<void> = Promise.resolve();
+  let desktopQueue: Promise<void> = Promise.resolve();
+  let iconKey = "", desktopKey = "";
+  $effect(() => {
+    if (loading) return;
+    const prefs = christmasIcons(config.christmas, seasonalDate);
+    const variant = config.iconeFenetre;
+    const retry = iconRetry;
+    const key = JSON.stringify([variant, prefs.window, prefs.tray, retry]);
+    const desktop = JSON.stringify([variant, prefs.manageDesktop, prefs.desktop, retry]);
+    if (key !== iconKey) {
+      iconKey = key;
+      iconQueue = iconQueue.then(async () => {
+        if (key !== iconKey) return;
+        try { await api.definirIconeFenetre(variant, prefs.window, prefs.tray); if (key === iconKey) iconStatus = "updated"; }
+        catch (e) { if (key === iconKey) iconStatus = String(e); void api.logError(`seasonal icon: ${String(e)}`).catch(() => {}); }
+      });
+    }
+    if (desktop !== desktopKey) {
+      desktopKey = desktop;
+      desktopQueue = desktopQueue.then(async () => {
+        if (desktop !== desktopKey) return;
+        try { const result = await api.syncChristmasDesktop(prefs.manageDesktop, prefs.desktop, variant === "sombre"); if (desktop === desktopKey) desktopIconStatus = result; }
+        catch (e) { if (desktop === desktopKey) desktopIconStatus = String(e); void api.logError(`seasonal desktop: ${String(e)}`).catch(() => {}); }
+      });
+    }
+  });
   let startupMirror = $state(false);
   let erreur = $state<string | null>(null);
   type NomVue = "tirage" | "bibliotheque" | "backlog" | "statistiques" | "recherche" | "options";
   const ORDRE_VUES: NomVue[] = ["tirage", "bibliotheque", "backlog", "statistiques", "recherche", "options"];
   let vue = $state<NomVue>("tirage");
+  let librarySort = $state<CollectionSort>("az");
+  let backlogSort = $state<CollectionSort>("az");
   // Sens de navigation (+1 vers la droite, -1 vers la gauche) — sert à faire
   // arriver la nouvelle vue du bon côté avec la transition "glissement".
   let sensNavigation = $state(1);
@@ -231,8 +291,9 @@
   // "de séance" (ce soir je veux un RPG court), pas une préférence durable.
   let filtres = $state<FiltresTirage>({ ...FILTRES_VIDES });
   let panneauFiltresOuvert = $state(false);
-  // Jeux tirés en plus du premier, quand nombreTirages > 1.
-  let jeuxTiresMultiples = $state<Game[]>([]);
+  // Identifiants du lot courant uniquement ; les fiches restent dans library.
+  let drawnIds = $state<string[]>([]);
+  const drawAlternatives = $derived(resolveDrawAlternatives(library, session, drawnIds));
 
   // Tags réellement présents dans la bibliothèque active — proposer des tags
   // qui n'existent pas donnerait des filtres qui ne matchent jamais.
@@ -246,7 +307,7 @@
   });
 
   // Taille du pool après filtres — retour immédiat pendant qu'on ajuste.
-  const poolFiltreCount = $derived(library ? appliquerFiltres(library, filtres).jeux.length : 0);
+  const poolFiltreCount = $derived(library ? compterFiltres(library, filtres) : 0);
 
   // Roulette russe : le tirage est verrouillé tant qu'une session chronométrée
   // court encore. Sans chrono actif, rien à verrouiller (sinon on bloquerait
@@ -268,12 +329,13 @@
       y: e.clientY,
       actions: [
         {
-          label: verrouRouletteRusse
+          label: manualWaiting ? tr(config.langue, "Arrêter le tirage", "Stop draw") : verrouRouletteRusse
             ? tr(config.langue, "Tirage verrouillé (roulette russe)", "Draw locked (Russian roulette)")
             : tr(config.langue, "Lancer un tirage", "Start a draw"),
           icone: Dices,
           action: () => {
-            if (drawState === "ready") void lancerTirage();
+            if (manualWaiting) stopManualDraw();
+            else if (drawState === "ready") void lancerTirage();
           },
         },
         {
@@ -281,7 +343,7 @@
             ? tr(config.langue, "Masquer les filtres", "Hide draw filters")
             : tr(config.langue, "Filtres de tirage…", "Draw filters…"),
           icone: SlidersHorizontal,
-          action: () => (panneauFiltresOuvert = !panneauFiltresOuvert),
+          action: () => { if (!manualWaiting) panneauFiltresOuvert = !panneauFiltresOuvert; },
         },
         {
           label: config.afficherRecap
@@ -303,8 +365,9 @@
   const recapVisible = $derived(
     config.afficherRecap && config.blocsRecapMasques.length < BLOCS_RECAP.length
   );
-  const nbEnCours = $derived(library ? library.jeux.filter((j) => j.statut === "EnCours").length : 0);
-  const nbTermines = $derived(library ? library.jeux.filter((j) => j.statut === "Termine").length : 0);
+  const recapCounts = $derived(compterRecap(library?.jeux ?? []));
+  const nbEnCours = $derived(recapCounts.enCours);
+  const nbTermines = $derived(recapCounts.termines);
   // Dernier tirage tous supports confondus (l'historique n'est pas filtré par
   // plateforme) — formaté en relatif, plus parlant qu'une date brute.
   const dernierTirageTexte = $derived.by(() => {
@@ -350,7 +413,7 @@
   const jeuTire = $derived(
     library && library.platformId === session.platformId && session.gameId ? library.jeux.find((j) => j.id === session.gameId) ?? null : null
   );
-  const poolRestant = $derived(library ? library.jeux.filter((j) => !j.dejaFait).length : 0);
+  const poolRestant = $derived(recapCounts.restants);
   const poolTotal = $derived(library?.jeux.length ?? 0);
   const poolPct = $derived(poolTotal > 0 ? Math.round((poolRestant / poolTotal) * 100) : 0);
   const phase = $derived(countdownPhase(remainingMs, (session.goalMinutes ?? objectifEnMinutes(config.objectifParDefaut)) * 60_000));
@@ -388,7 +451,7 @@
   function gererRaccourci(e: KeyboardEvent) {
     // Le choix de langue du premier lancement est modal : aucun raccourci de
     // l'application ne doit agir derrière la fenêtre.
-    if (e.defaultPrevented || e.repeat || loading || dialogConfirmation || afficherChoixLanguePremierLancement || afficherChoixMisesAJourPremierLancement) return;
+    if (e.defaultPrevented || e.repeat || e.isComposing || e.keyCode === 229 || loading || dialogConfirmation || afficherChoixLanguePremierLancement || afficherChoixMisesAJourPremierLancement) return;
     // Never dispatch app shortcuts behind a modal or an open custom menu.
     if (document.querySelector('dialog[open], [aria-modal="true"], [role="menu"], [data-dropdown-menu]:not([hidden])')) return;
 
@@ -399,12 +462,19 @@
       return;
     }
     if (estDansUnChamp(e.target) || e.ctrlKey || e.altKey || e.metaKey) return;
+    // Escape cancels only the pending manual reveal, never an in-flight save.
+    if (e.key === "Escape" && vue === "tirage" && manualWaiting) {
+      e.preventDefault();
+      cancelManualDraw();
+      return;
+    }
     if (e.target instanceof Element && e.target.closest('button, a[href], [role="button"], [role="switch"], [role="option"], [role="menuitem"]')) return;
 
     // Espace = lancer un tirage (le geste principal de l'app).
     if (e.code === "Space" && vue === "tirage") {
       e.preventDefault(); // sinon la page défile
-      if (drawState === "ready") {
+      if (manualWaiting) stopManualDraw();
+      else if (drawState === "ready") {
         void lancerTirage();
       }
       return;
@@ -430,7 +500,9 @@
     finish: finishWindowClose,
     blocked: (reason, error) => {
       showToast(reason === "busy"
-        ? tr(config.langue, "Une opération est en cours. Réessaie de fermer après sa fin.", "An operation is running. Try closing again when it finishes.")
+        ? manualWaiting
+          ? tr(config.langue, "Arrête ou annule le tirage avant de fermer GameDraw.", "Stop or cancel the draw before closing GameDraw.")
+          : tr(config.langue, "Une opération est en cours. Réessaie de fermer après sa fin.", "An operation is running. Try closing again when it finishes.")
         : `${tr(config.langue, "Fermeture refusée", "Close refused")} : ${String(error)}`, "warning");
     },
   });
@@ -445,10 +517,13 @@
       .then(() => { if (!disposed) void initialize(); });
     return () => {
       disposed = true;
+      drawDisposed = true;
+      manualGate?.dispose();
       stop?.();
       toastLifetime.clear();
       if (ticTimeout) clearTimeout(ticTimeout);
       if (canvasEl) stopParticles(canvasEl);
+      if (animContainerEl) clearAnimationNodes(animContainerEl);
       if (dialogConfirmation) repondreDialogue(false);
     };
   });
@@ -483,10 +558,11 @@
       }
       applyTheme(config.theme);
       applyDensite(config.densite);
-      // Optional appearance failures must not abort library initialization.
-      await api.definirIconeFenetre(config.iconeFenetre).catch(e => {
-        void api.logError(`icone initiale: ${String(e)}`).catch(() => {});
-      });
+      applyMaterial(config.material);
+      applyMaterialOverrides(config.materialOverrides);
+      applyMaterialFinish(config.materialFinish);
+      // Q01: Rust already initializes the native icon. The queued effect above
+      // reconciles it once after loading, without blocking local data reads.
 
       platforms = await api.listPlatforms();
       if (platforms.length === 0) {
@@ -641,21 +717,23 @@
     if (notificationChannels(previous, "succes").windows !== notificationChannels(cfg, "succes").windows) badgeNoticeEpoch++;
     if (notificationChannels(previous, "update").windows !== notificationChannels(cfg, "update").windows) updateNoticeEpoch++;
     if ((toastType === "session" || toastType === "succes") && !notificationChannels(cfg, toastType).internal) closeToast();
+    if (previous.drawDefaultManualStop !== cfg.drawDefaultManualStop) manualDrawOverride = null;
     config = cfg;
     if (previous.theme !== cfg.theme) applyTheme(cfg.theme);
     if (previous.densite !== cfg.densite) applyDensite(cfg.densite);
+    if (previous.material !== cfg.material) applyMaterial(cfg.material);
+    if (previous.materialOverrides !== cfg.materialOverrides) applyMaterialOverrides(cfg.materialOverrides);
+    if (previous.materialFinish !== cfg.materialFinish) applyMaterialFinish(cfg.materialFinish);
     // Queue the snapshot before any asynchronous icon work: rapid theme changes
     // must not save an older configuration after a newer one.
     await api.saveConfig(cfg);
-    if (previous.iconeFenetre !== cfg.iconeFenetre && config.iconeFenetre === cfg.iconeFenetre) {
-      await api.definirIconeFenetre(cfg.iconeFenetre);
-    }
+    // Seasonal icon synchronization is owned by the root effect above.
   }
 
-  async function choisirLanguePremierLancement(langue: LangueApp) {
+  async function choisirLanguePremierLancement(langue: LangueApp, theme: ThemeName) {
     erreurChoixLangue = null;
     try {
-      await majConfig({ ...config, langue, updatesAutoCheck: false, updatesConsentAnswered: false });
+      await majConfig({ ...config, langue, theme, updatesAutoCheck: false, updatesConsentAnswered: false });
       afficherChoixLanguePremierLancement = false;
       afficherChoixMisesAJourPremierLancement = true;
     } catch (e) {
@@ -727,7 +805,7 @@
     const badgeSession = session.drawnAt;
     badges = b;
     await api.saveBadges(b);
-    const premier = BADGE_DEFINITIONS.find((d) => d.id === nouveaux[0]);
+    const premier = highestCollectionBadge(nouveaux) ?? BADGE_DEFINITIONS.find((d) => d.id === nouveaux[0]);
     const channels = notificationChannels(config, "succes");
     if (premier && (channels.internal || channels.windows)) {
       const palierTxt = premier.palier ? ` (${LABELS_PALIER[premier.palier]})` : "";
@@ -754,7 +832,7 @@
     const nbStatutsPerso = config.statuts.filter((s) => !s.integre).length;
     const sansAntiRepetition = !config.eviterRepetitions && historique.entrees.length > 0;
     const stats = calculerStatsPourBadges(historique, [library], nbStatutsPerso, sansAntiRepetition, {
-      nbBadgesDebloques: badges.debloquees.length,
+      nbBadgesDebloques: badgeProgress(BADGE_DEFINITIONS, new Set(badges.debloquees.map(b => b.id))).count,
       nbThemesEssayes: config.themesEssayes.length,
       aUtiliseTirageMultiple: config.aUtiliseTirageMultiple,
       aUtiliseRouletteRusse: config.aUtiliseRouletteRusse,
@@ -772,34 +850,67 @@
 
   let drawPending = $state(false);
   let drawSaving = $state(false);
+  let manualWaiting = $state(false);
+  let drawCancelled = $state(false);
+  let drawButtonEl: HTMLButtonElement | undefined = $state();
+  let manualMotion = $state(false);
+  let manualGate: ReturnType<typeof createManualDrawGate> | null = null;
+  let drawDisposed = false;
+  // While waiting, only a single CSS transform can animate. The wait itself
+  // never completes on visibility changes or motion preference changes.
+  $effect(() => {
+    if (!manualWaiting || config.fxPerformanceProfile === "eco") { manualMotion = false; return; }
+    return observeChristmasVisibility(document, visible => { manualMotion = visible; });
+  });
+  function stopManualDraw() {
+    if (!manualWaiting || !manualGate || !manualGate.stop()) return;
+    manualWaiting = false;
+  }
+  function cancelManualDraw() {
+    if (!manualWaiting || !manualGate || !manualGate.dispose()) return;
+    manualWaiting = false;
+  }
+  function activateDrawButton() {
+    if (manualWaiting) stopManualDraw();
+    else void lancerTirage();
+  }
+  function manualDrawSelected() { return manualDrawOverride ?? (config.drawDefaultManualStop === true); }
+  function setManualDraw(enabled: boolean) {
+    if (drawPending || tirageEnCours || compositeActive() || updateHandoffReserved() || manualDrawSelected() === enabled) return;
+    drawCancelled = false;
+    manualDrawOverride = enabled;
+  }
   const drawState = $derived(drawAvailability({
     platform: !!selectedPlatformId && !!library, platformLoading: drawPlatformRequest !== null,
     busy: drawPending || tirageEnCours, locked: verrouRouletteRusse, total: poolTotal, eligible: poolFiltreCount,
   }));
   async function lancerTirage() {
-    if (drawState !== "ready" || !selectedPlatformId || !library || !animContainerEl || compositeActive() || updateHandoffReserved()) return;
+    if (drawState !== "ready" || drawDisposed || !selectedPlatformId || !library || !animContainerEl || compositeActive() || updateHandoffReserved()) return;
     if (persistenceStatus().sealed) {
       erreur = tr(config.langue, "Redémarre GameDraw avant un nouveau tirage.", "Restart GameDraw before another draw.");
       return;
     }
     drawPending = true;
+    drawCancelled = false;
     const platformAtRequest = selectedPlatformId;
     erreur = null;
+    const filtersWereOpen = panneauFiltresOuvert;
+    let cancelledByUser = false;
     try {
       // Avertissement si une session chronométrée est encore active — le
       // tirage lui-même reste réel et déterminé juste après, seule la
       // confirmation est demandée en amont.
       if (remainingMs > 0 && config.avertirAvantNouveauTirage) {
-        const confirme = await confirmer("Une session est encore en cours. Lancer un nouveau tirage quand même ?");
+        const confirme = await confirmer(tr(config.langue, "Une session est encore en cours. Lancer un nouveau tirage quand même ?", "A session is still active. Start a new draw anyway?"));
         if (!confirme) return;
       }
 
-      if (selectedPlatformId !== platformAtRequest || !animContainerEl || compositeActive() || updateHandoffReserved()) return;
+      if (drawDisposed || selectedPlatformId !== platformAtRequest || !animContainerEl || compositeActive() || updateHandoffReserved()) return;
       // Filtres appliqués AVANT le tirage (v24) : le pool est restreint, le
       // tirage reste un vrai hasard sur ce sous-ensemble.
       const poolFiltre = appliquerFiltres(library, filtres);
       if (poolFiltre.jeux.length === 0) {
-        erreur = "Aucun jeu ne correspond aux filtres de tirage — assouplis-les dans le panneau Filtres.";
+        erreur = tr(config.langue, "Aucun jeu ne correspond aux filtres de tirage — assouplis-les dans le panneau Filtres.", "No games match the draw filters — adjust them in the Filters panel.");
         return;
       }
 
@@ -818,7 +929,7 @@
         jeux: library.jeux.map((j) => majParId.get(j.id) ?? (multi.cycleReset ? { ...j, dejaFait: false } : j)),
       };
       const result = { game: multi.games[0], library: libraryComplete, cycleReset: multi.cycleReset };
-      const nextMultiple = multi.games.length > 1 ? multi.games : [];
+      const nextMultiple = multi.games.length > 1 ? multi.games.map(game => game.id) : [];
 
       // Journal d'usage (v26) — écrit une seule fois par fonctionnalité, et
       // seulement si la valeur change réellement (évite une écriture disque
@@ -827,8 +938,9 @@
       if (multi.games.length > 1 && !config.aUtiliseTirageMultiple) usageMaj.aUtiliseTirageMultiple = true;
       if (config.rouletteRusse && !config.aUtiliseRouletteRusse) usageMaj.aUtiliseRouletteRusse = true;
       if (filtresActifs(filtres) && !config.aUtiliseFiltres) usageMaj.aUtiliseFiltres = true;
-      if (Object.keys(usageMaj).length > 0) void majConfig({ ...config, ...usageMaj }).catch(e => { void api.logError(String(e)).catch(() => {}); });
 
+      const manual = manualDrawSelected();
+      if (manual) panneauFiltresOuvert = false;
       platformRequest++;
       tirageEnCours = true;
       justTire = false;
@@ -836,11 +948,10 @@
       const drawContainer = animContainerEl;
       clearAnimationNodes(drawContainer);
 
-      const sample = sampleNames(result.library, 8, result.game.id);
       // Tics rythmés pendant l'animation — cadence qui ralentit
       // progressivement, comme une roue qui s'arrête. Nettoyé dans tous les
       // cas via le finally plus bas.
-      if (config.sonsActifs && !prefersReducedMotion()) {
+      if (!manual && config.sonsActifs && !prefersReducedMotion()) {
         let delaiTic = 90;
         const tic = () => {
           if (document.hidden || !drawContainer.isConnected || prefersReducedMotion()) { ticTimeout = null; return; }
@@ -850,12 +961,27 @@
         };
         ticTimeout = setTimeout(tic, delaiTic);
       }
-      try {
+      if (manual) {
+        const gate = createManualDrawGate();
+        manualGate = gate;
+        manualWaiting = true;
+        const reveal = await gate.promise;
+        manualWaiting = false;
+        manualGate = null;
+        if (!reveal || drawDisposed) {
+          if (!reveal && !drawDisposed) {
+            cancelledByUser = true;
+            panneauFiltresOuvert = filtersWereOpen;
+            drawCancelled = true;
+          }
+          return;
+        }
+      } else try {
         if (!prefersReducedMotion()) await drawAnimations[config.animationStyle]({
           container: drawContainer,
           duration: config.animationDurationMs,
           winner: result.game.nom,
-          sample,
+          sample: document.hidden ? [] : sampleNames(result.library, 8, result.game.id),
         });
       } catch (e) {
         // Presentation failure must not discard an already selected result.
@@ -864,6 +990,7 @@
       clearAnimationNodes(drawContainer);
       if (ticTimeout) { clearTimeout(ticTimeout); ticTimeout = null; }
 
+      if (drawDisposed) return;
       const objectifMinutes = objectifEnMinutes(config.objectifParDefaut);
       const nextSession: DrawSession = {
         schemaVersion: SCHEMA_VERSION,
@@ -893,7 +1020,8 @@
       library = result.library;
       session = nextSession;
       historique = nextHistorique;
-      jeuxTiresMultiples = nextMultiple;
+      drawnIds = nextMultiple;
+      if (Object.keys(usageMaj).length > 0) void majConfig({ ...config, ...usageMaj }).catch(e => { void api.logError(String(e)).catch(() => {}); });
       remainingMs = computeRemainingMs(session.endsAt);
       void verifierNouveauxBadges().catch(e => { void api.logError(String(e)).catch(() => {}); });
 
@@ -904,7 +1032,7 @@
       justTire = !prefersReducedMotion() && !document.hidden;
       // Only decorative layers animate; the cover stays still.
       try {
-        if (canvasEl && justTire) void revealEffects[config.revealEffect](canvasEl, config.revealDurationMs)
+        if (canvasEl && justTire) void revealEffects[christmasReveal(config.revealEffect, config.christmas)](canvasEl, config.revealDurationMs)
           .catch(e => { void api.logError(`effet révélation: ${String(e)}`).catch(() => {}); });
         if (config.sonsActifs && !document.hidden) jouerSon("revelation", config.volumeSons);
       } catch (e) {
@@ -921,9 +1049,16 @@
         ticTimeout = null;
       }
       if (animContainerEl) clearAnimationNodes(animContainerEl);
+      manualGate?.dispose();
+      manualGate = null;
+      manualWaiting = false;
       drawSaving = false;
       tirageEnCours = false;
       drawPending = false;
+      if (cancelledByUser && !drawDisposed) {
+        await tick();
+        if (!drawPending && !drawDisposed) drawButtonEl?.focus();
+      }
     }
   }
 </script>
@@ -932,10 +1067,10 @@
 
 <!-- Une seule barre haute : thème GameDraw + navigation + contrôles natifs.
      La zone brand / l'espace libre restent déplaçables en mode frameless. -->
-<div class="window-chrome" data-tauri-drag-region use:motionHeader>
+<div class="window-chrome" class:seasonal-chrome={seasonalEnabled} data-tauri-drag-region use:motionHeader>
   <span class="header-sheen-clip" aria-hidden="true"><span class="header-sheen" data-header-sheen></span></span>
   <div class="brand" data-tauri-drag-region>
-    <span class="brand-logo" data-tauri-drag-region aria-hidden="true"><svg class="brand-crystal" viewBox="0 0 36 36" fill="none"><path d="M4 13V9a5 5 0 0 1 5-5h7M32 23v4a5 5 0 0 1-5 5h-7" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" opacity=".8"/><path d="M8 28 28 8" stroke="currentColor" stroke-width=".8" opacity=".14"/></svg><Gamepad2 class="brand-glyph" size={21} strokeWidth={1.9} /></span>
+    <span class="brand-logo" data-tauri-drag-region aria-hidden="true"><svg class="brand-crystal" viewBox="0 0 36 36" fill="none"><path d="M4 13V9a5 5 0 0 1 5-5h7M32 23v4a5 5 0 0 1-5 5h-7" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" opacity=".8"/><path d="M8 28 28 8" stroke="currentColor" stroke-width=".8" opacity=".14"/></svg><Gamepad2 class="brand-glyph" size={21} strokeWidth={1.9} />{#if seasonalEnabled}<svg class="brand-santa-hat" viewBox="0 0 32 25" fill="none" aria-hidden="true"><path d="M5 18C7 8 13 3 20 4c5 1 7 6 7 10l-7-3-3 7Z" fill="#d83b48" stroke="#922b3c" stroke-width="1" stroke-linejoin="round"/><path d="M8 16c3-7 7-10 12-10" stroke="#ff9398" stroke-width="1.5" stroke-linecap="round"/><path d="M4 17c5-2 12-2 17 0l-1 5c-5-1-11-1-16 0Z" fill="#fff4df" stroke="#d8c8b7" stroke-width=".8" stroke-linejoin="round"/><circle cx="27" cy="14" r="3.5" fill="#fff4df" stroke="#d8c8b7" stroke-width=".8"/></svg>{/if}</span>
     <h1 data-tauri-drag-region>GameDraw</h1>
   </div>
   <div class="window-navigation">
@@ -978,6 +1113,9 @@
   <div class="startup-mirror" aria-hidden="true" onanimationend={() => (startupMirror = false)}></div>
 {/if}
 <main>
+  {#if seasonalEnabled && (christmas.garland || christmas.tree || christmas.santa !== "off")}
+    <ChristmasDecor settings={christmas} profile={config.fxPerformanceProfile} visible={seasonalVisible} layer="ribbon" />
+  {/if}
   {#if !loading && availableUpdate && config.updatesAutoCheck && notificationChannels(config, "update").internal}
     <UpdateNotification
       release={availableUpdate}
@@ -1000,7 +1138,7 @@
   {#if loading}
     <p class="etat">{tr(config.langue, "Chargement…", "Loading…")}</p>
   {:else}
-    <div class="rule"></div>
+    <div class="rule" class:seasonal-rule={seasonalEnabled}></div>
 
     <!-- Keyed views replay the finite WAAPI entrance; it cancels on input,
          reduced-motion changes, visibility changes and destruction. -->
@@ -1023,11 +1161,21 @@
     {/if}
   {/if}
 </main>
+{#if !loading && !jeuOuvertId && !dialogConfirmation && !toastMessage && !afficherChoixLanguePremierLancement && !afficherChoixMisesAJourPremierLancement}
+  <BackToTop langue={config.langue} />
+{/if}
+
+<!-- Viewport snow must be a sibling of main and the sticky header: main creates
+     its own stacking context. This layer never captures pointer input. -->
+{#if seasonalEnabled && christmas.snow}
+  <ChristmasDecor settings={christmas} profile={config.fxPerformanceProfile} visible={seasonalVisible} layer="snow" />
+{/if}
 
 {#if afficherChoixLanguePremierLancement && !loading}
   <LanguageSetupDialog
     detectedLang={langueSystemeDetectee}
     currentLang={config.langue}
+    currentTheme={config.theme}
     errorMessage={erreurChoixLangue}
     onChoose={choisirLanguePremierLancement}
   />
@@ -1111,12 +1259,29 @@
       <section
         class="reveal glass"
         class:flash={justTire}
+        data-result-material={resultMaterial}
       >
         <div class="reveal-sheen" aria-hidden="true"></div>
-        <canvas class="burst" aria-hidden="true" bind:this={canvasEl}></canvas>
-        <div class="anim-container" class:hidden={!tirageEnCours} bind:this={animContainerEl}></div>
+        <canvas class="burst" aria-hidden="true" bind:this={canvasEl} width="1" height="1" data-gd-fx-profile={config.fxPerformanceProfile ?? "classic"}></canvas>
+        <div class="anim-container" class:hidden={!tirageEnCours || manualWaiting} bind:this={animContainerEl}></div>
+        {#if manualWaiting}
+          <div class="manual-draw-wheel" aria-hidden="true">
+            <svg viewBox="0 0 96 96" fill="none">
+              <circle cx="48" cy="48" r="44" stroke="currentColor" stroke-opacity=".22" stroke-dasharray="2 5" />
+              <g class="manual-draw-rotor" class:running={manualMotion}>
+                <circle cx="48" cy="48" r="35" stroke="currentColor" stroke-opacity=".22" stroke-width="9" stroke-dasharray="24 3.49" />
+                <path d="M48 13a35 35 0 0 1 32.34 21.6" stroke="currentColor" stroke-width="9" stroke-linecap="round" />
+                <circle cx="48" cy="13" r="3" fill="currentColor" />
+              </g>
+              <circle cx="48" cy="48" r="24" stroke="currentColor" stroke-opacity=".32" />
+              <path d="m42 37 17 5-5 17-17-5z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" />
+              <circle cx="43" cy="46" r="1.8" fill="currentColor"/><circle cx="52" cy="49" r="1.8" fill="currentColor"/>
+              <path d="m44 1 4 9 4-9" fill="currentColor" />
+            </svg>
+          </div>
+        {/if}
         {#if tirageEnCours}
-          <p class="eyebrow" role="status">{drawSaving ? tr(config.langue, "Enregistrement du tirage…", "Saving draw…") : tr(config.langue, "Tirage en cours…", "Drawing…")}</p>
+          <p class="eyebrow" role="status">{drawSaving ? tr(config.langue, "Enregistrement du tirage…", "Saving draw…") : manualWaiting ? tr(config.langue, "À toi d’arrêter le tirage !", "Stop the draw whenever you’re ready!") : tr(config.langue, "Tirage en cours…", "Drawing…")}</p>
         {:else if jeuTire}
           <p class="eyebrow reveal-label">
             <svg class="result-seal" viewBox="0 0 24 24" fill="none" aria-hidden="true" use:drawResultMotion={justTire}>
@@ -1126,29 +1291,36 @@
             </svg>
             {tr(config.langue, "Résultat du tirage", "Draw result")}
           </p>
+          <div class="result-layout" class:has-cover={config.afficherCoverResultat && !!jeuTire.cover}>
           {#if config.afficherCoverResultat && jeuTire.cover}
             <!-- Jaquette du jeu tiré (v27) — cliquable pour ouvrir la fiche,
                  puisque c'est le geste naturel qu'on tente en la voyant. -->
             <button class="cover-resultat" onclick={() => (jeuOuvertId = jeuTire.id)} title={tr(config.langue, "Ouvrir la fiche", "Open game details")}>
-              <CoverImage path={jeuTire.cover} alt={jeuTire.nom} variant="result" />
+              <CoverImage path={jeuTire.cover} alt={jeuTire.nom} variant="result" ambient={resultMaterial !== "soft-touch" && resultMaterial !== "velvet" && (config.fxPerformanceProfile === "premium" || config.fxPerformanceProfile === "ultra")} />
             </button>
           {/if}
+          <div class="result-body">
           <p class="nom-jeu" role="status">{jeuTire.nom}</p>
-          {#if !config.afficherCoverResultat || !jeuTire.cover}
+          <div class="result-actions">
             <button type="button" class="draw-details" onclick={() => (jeuOuvertId = jeuTire.id)}>
               {tr(config.langue, "Ouvrir la fiche", "Open game details")}
               <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m6 4 4 4-4 4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg>
             </button>
-          {/if}
-          {#if jeuxTiresMultiples.length > 1}
-            <!-- Tirage multiple : les autres jeux sortis dans le même lot.
-                 Le premier reste LE résultat (celui qui pilote la session) —
-                 les autres sont des alternatives proposées. -->
+          </div>
+          {#if drawAlternatives.length > 0}
+            <!-- The first game alone owns the session; alternatives open details. -->
             <div class="autres-tires">
-              <p class="eyebrow">{tr(config.langue, "Aussi tirés", "Also drawn")}</p>
+              <div class="alternatives-heading">
+                <p class="eyebrow">{tr(config.langue, "Aussi tirés", "Also drawn")}</p>
+                <span class="alternatives-count">{drawAlternatives.length}</span>
+              </div>
               <div class="liste-autres">
-                {#each jeuxTiresMultiples.slice(1) as g (g.id)}
-                  <button class="autre-tire" onclick={() => (jeuOuvertId = g.id)}>{g.nom}</button>
+                {#each drawAlternatives as { game, position } (game.id)}
+                  <button type="button" class="autre-tire" onclick={() => (jeuOuvertId = game.id)}>
+                    <span class="alternative-rank" aria-hidden="true">{String(position).padStart(2, "0")}</span>
+                    <span class="alternative-name">{game.nom}</span>
+                    <svg class="alternative-arrow" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m6 4 4 4-4 4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg>
+                  </button>
                 {/each}
               </div>
             </div>
@@ -1213,6 +1385,8 @@
             {/if}
           {/if}
 
+          </div>
+          </div>
         {:else if poolTotal === 0}
           <p class="eyebrow">{tr(config.langue, "Pool vide", "Empty pool")}</p>
           <p class="placeholder">
@@ -1231,16 +1405,27 @@
     </div>
 
     <div class="zone-filtres">
-      <button class="btn-filtres" class:actif={filtresActifs(filtres)} aria-expanded={panneauFiltresOuvert} aria-controls={panneauFiltresOuvert ? "draw-filters" : undefined} onclick={() => (panneauFiltresOuvert = !panneauFiltresOuvert)}>
+      <div class="draw-tools">
+      <button class="btn-filtres" class:actif={filtresActifs(filtres)} aria-expanded={panneauFiltresOuvert} aria-controls={panneauFiltresOuvert ? "draw-filters" : undefined} disabled={manualWaiting} onclick={() => (panneauFiltresOuvert = !panneauFiltresOuvert)}>
         <span class="filter-trigger-icon"><SlidersHorizontal size={16} strokeWidth={2} aria-hidden="true" /></span>
         <span>{tr(config.langue, "Filtres de tirage", "Draw filters")}</span>
-        {#if filtresActifs(filtres)}<span class="filter-active-label"><Check size={12} aria-hidden="true"/>{tr(config.langue, "Actifs", "Active")}</span>{/if}
+        {#if filtresActifs(filtres)}
+          <span class="filter-active-label"><Check size={12} aria-hidden="true"/>{tr(config.langue, "Actifs", "Active")}</span>
+          {#if library && drawPlatformRequest === null && !panneauFiltresOuvert}
+            <span class="filter-eligible-label"><span class="mono">{poolFiltreCount} / {poolTotal}</span> {tr(config.langue, "éligibles", "eligible")}</span>
+          {/if}
+        {/if}
         <ChevronDown size={16} class="filter-chevron" aria-hidden="true"/>
       </button>
+    <div class="draw-mode" role="group" aria-label={tr(config.langue, "Mode de tirage", "Draw mode")}>
+      <button type="button" class:active={!manualDrawSelected()} aria-pressed={!manualDrawSelected()} disabled={drawPending || tirageEnCours} onclick={() => setManualDraw(false)}>{tr(config.langue, "Automatique", "Automatic")}</button>
+      <button type="button" class:active={manualDrawSelected()} aria-pressed={manualDrawSelected()} disabled={drawPending || tirageEnCours} onclick={() => setManualDraw(true)}>{tr(config.langue, "Manuel", "Manual")}</button>
+    </div>
+      </div>
       {#if panneauFiltresOuvert}
         <div id="draw-filters" class="panneau-filtres" transition:fly={{ y: -8, duration: motionDuration(160) }}>
           <header class="filter-heading">
-            <span class="filter-emblem" aria-hidden="true"><svg class="filter-orbit" viewBox="0 0 48 48" fill="none"><circle cx="24" cy="24" r="21" stroke="currentColor" stroke-dasharray="2 4" opacity=".45"/><path d="M24 3a21 21 0 0 1 21 21" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg><SlidersHorizontal size={20} strokeWidth={1.8}/></span>
+            <span class="filter-emblem gd-emblem" aria-hidden="true"><SlidersHorizontal size={20} strokeWidth={1.8}/></span>
             <div class="filter-heading-copy"><p class="eyebrow">GameDraw · Crystal</p><strong>{tr(config.langue, "Affiner le tirage", "Refine the draw")}</strong></div>
           </header>
           <p class="aide-filtres">
@@ -1296,12 +1481,19 @@
     </div>
 
     <button
+      type="button"
       class="tirer gd-glossy-primary"
-      onclick={lancerTirage}
-      disabled={drawState !== "ready"}
-      title={verrouRouletteRusse ? tr(config.langue, "Mode roulette russe : termine la session en cours avant de retirer", "Russian roulette mode: finish the current session before drawing again") : ""}
+      bind:this={drawButtonEl}
+      onclick={activateDrawButton}
+      onkeydown={e => { if (e.repeat && (e.key === "Enter" || e.code === "Space")) e.preventDefault(); }}
+      disabled={drawState !== "ready" && !manualWaiting}
+      title={!manualWaiting && verrouRouletteRusse ? tr(config.langue, "Mode roulette russe : termine la session en cours avant de retirer", "Russian roulette mode: finish the current session before drawing again") : ""}
     >
-      <Dices size={20} strokeWidth={2.2} class={tirageEnCours ? "spin" : ""} />
+      {#if manualWaiting}
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="3" stroke="currentColor" stroke-width="2"/><rect x="9" y="9" width="6" height="6" rx="1" fill="currentColor"/></svg>
+        {tr(config.langue, "Arrêter le tirage", "Stop draw")}
+      {:else}
+        <Dices size={20} strokeWidth={2.2} class={tirageEnCours && !manualDrawSelected() ? "spin" : ""} />
       {#if tirageEnCours}
         {drawSaving ? tr(config.langue, "Enregistrement…", "Saving…") : tr(config.langue, "Tirage…", "Drawing…")}
       {:else if verrouRouletteRusse}
@@ -1311,7 +1503,18 @@
       {:else}
         {tr(config.langue, "Lancer le tirage", "Start draw")}
       {/if}
+      {/if}
     </button>
+    {#if manualWaiting}
+      <div class="draw-manual-actions">
+        <button type="button" class="draw-cancel" onclick={cancelManualDraw}>{tr(config.langue, "Annuler le tirage", "Cancel draw")}</button>
+        <p class="draw-mode-hint">{tr(config.langue, "Annuler ne change ni l’historique ni la session précédente.", "Cancel leaves your history and previous session unchanged.")}</p>
+      </div>
+    {:else if drawCancelled && !tirageEnCours}
+      <p class="draw-mode-hint" role="status">{tr(config.langue, "Tirage annulé. Aucun résultat enregistré.", "Draw cancelled. No result saved.")}</p>
+    {:else if manualDrawSelected() && !tirageEnCours}
+      <p class="draw-mode-hint">{tr(config.langue, "Lance le tirage, puis arrête-le quand tu veux.", "Start the draw, then stop it whenever you want.")}</p>
+    {/if}
 
     {#if drawState === "filtered" || drawState === "platform-loading"}
       <p class="draw-availability" role="status">
@@ -1325,6 +1528,8 @@
     </div>
     {:else if vue === "bibliotheque"}
       <BibliothequeView
+        sortOrder={librarySort}
+        onSortChange={value => librarySort = value}
         platformId={selectedPlatformId}
         platforms={platforms}
         library={library}
@@ -1340,6 +1545,8 @@
       />
     {:else if vue === "backlog"}
       <BacklogView
+        sortOrder={backlogSort}
+        onSortChange={value => backlogSort = value}
         platformId={selectedPlatformId}
         platforms={platforms}
         library={library}
@@ -1363,7 +1570,7 @@
     {:else if vue === "recherche"}
       <RechercheGlobaleView platforms={platforms} onOuvrirJeu={ouvrirJeuFiche} />
     {:else if vue === "options"}
-      <OptionsView config={config} historique={historique} {confirmer} {canPrepareUpdate} onConfigChange={majConfig} onEffacerHistorique={effacerHistorique} openUpdates={focusUpdates} discoveredUpdate={availableUpdate} onNotificationPreview={(message) => showToast(message, "test")} />
+      <OptionsView {desktopIconStatus} {iconStatus} onRetryIcons={() => { iconRetry++; }} config={config} historique={historique} {confirmer} {canPrepareUpdate} onConfigChange={majConfig} onEffacerHistorique={effacerHistorique} openUpdates={focusUpdates} discoveredUpdate={availableUpdate} onNotificationPreview={(message) => showToast(message, "test")} />
     {/if}
 {/snippet}
 
@@ -1409,14 +1616,12 @@
     display: flex;
     flex-direction: column;
     gap: var(--space-4);
-    /* Fluide, pas un plafond fixe : suit réellement l'agrandissement/
-       rétrécissement de la fenêtre (94vw), avec un plafond de confort de
-       lecture sur les très grands écrans (900px), au lieu d'un 560px qui
-       laissait un vide énorme en grande fenêtre et forçait un empilement
-       prématuré près de la largeur minimale (380px). */
-    max-width: min(var(--main-max-width, 900px), 94vw);
+    /* A03 : la fenêtre agrandie doit libérer toute sa largeur. La densité
+       pilote les espacements, et non le nombre de pixels disponibles. */
+    width: 100%;
+    min-width: 0;
     margin: 0 auto;
-    padding: var(--space-3) var(--space-4);
+    padding: var(--space-3) min(var(--space-4), 4vw);
     position: relative;
     z-index: 1;
   }
@@ -1463,8 +1668,8 @@
     width: 100%;
     padding: 0 10px 0 20px;
     background: radial-gradient(ellipse at 9% 0%, color-mix(in srgb,var(--accent) 11%,transparent), transparent 58%),
-      linear-gradient(165deg, var(--studio-top,var(--card)), var(--bg) 86%);
-    box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 15%, transparent), 0 4px 14px color-mix(in srgb, var(--bg) 26%, transparent);
+      var(--gd-material-panel, linear-gradient(165deg, var(--studio-top,var(--card)), var(--bg) 86%));
+    box-shadow: var(--gd-material-depth, inset 0 1px 0 color-mix(in srgb, var(--text) 15%, transparent), 0 4px 14px color-mix(in srgb, var(--bg) 26%, transparent));
     border-bottom: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
     user-select: none;
     -webkit-user-select: none;
@@ -1486,15 +1691,23 @@
   }
   .brand-logo { position:relative; display:inline-grid; place-items:center; flex:none; width:36px; height:36px; border-radius:11px; pointer-events:none;
     color:var(--studio-ink,var(--accent)); border:1px solid color-mix(in srgb,var(--accent) 45%,var(--border));
-    background:linear-gradient(145deg,var(--studio-top,var(--card)),var(--studio-bottom,var(--input)));
-    box-shadow:inset 0 1px color-mix(in srgb,var(--text) 15%,transparent),0 2px 6px color-mix(in srgb,var(--bg) 35%,transparent); }
+    background:var(--gd-material-panel,linear-gradient(145deg,var(--studio-top,var(--card)),var(--studio-bottom,var(--input))));
+    box-shadow:var(--gd-material-depth,inset 0 1px color-mix(in srgb,var(--text) 15%,transparent),0 2px 6px color-mix(in srgb,var(--bg) 35%,transparent)); }
   .brand-crystal { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; }
   .brand-logo :global(.brand-glyph) { position:relative; }
+  .brand-santa-hat { position:absolute; width:25px; height:20px; top:-2px; right:-4px; pointer-events:none; transform:rotate(8deg); }
+  .seasonal-chrome { border-bottom-color:color-mix(in srgb,#9eb99d 35%,var(--border)); }
+  .seasonal-chrome .brand-logo { border-color:color-mix(in srgb,#d9ba78 60%,var(--border)); }
   .brand h1 { pointer-events: none; }
+  @media(forced-colors:active) { .brand-santa-hat { display:none; } }
   .window-drag-space { flex: 1 1 8px; align-self: stretch; min-width: 8px; }
   .window-navigation { display: flex; align-items: center; gap: var(--space-2); min-width: 0; max-width: 100%; }
   .window-navigation :global(.gd-dropdown.compact) { flex: 0 1 auto; max-width:190px; min-width: 0; }
-  @media (max-width: 1200px) {
+  @media (min-width: 1001px) {
+    .window-navigation { margin-inline:auto; }
+    .window-drag-space { flex:0 1 36px; }
+  }
+  @media (max-width: 1000px) {
     .window-chrome { flex-wrap: wrap; row-gap: 0; }
     .window-navigation { order: 3; flex: 0 0 100%; justify-content: center; padding-bottom: 7px; }
     .window-drag-space { order: 1; }
@@ -1525,6 +1738,8 @@
     margin-top: calc(var(--space-4) * -1 + var(--space-2));
   }
 
+  .seasonal-rule { height:1px; opacity:.42; }
+
   .onglets {
     position: relative;
     display: flex;
@@ -1533,7 +1748,7 @@
     max-width: 100%;
     overflow-x: auto;
     scrollbar-width: none;
-    background: linear-gradient(175deg,var(--studio-bottom,var(--input)),color-mix(in srgb,var(--card) 65%,var(--input)));
+    background: var(--gd-material-panel,linear-gradient(175deg,var(--studio-bottom,var(--input)),color-mix(in srgb,var(--card) 65%,var(--input))));
     border: 1px solid var(--border);
     box-shadow: inset 0 1px 3px color-mix(in srgb,var(--bg) 30%,transparent);
     border-radius: var(--radius-sm);
@@ -1618,7 +1833,7 @@
     display: flex;
     flex-direction: column;
     gap: var(--space-2);
-    background-image: linear-gradient(155deg, var(--studio-top, var(--card)), var(--studio-bottom, var(--input)));
+    background-image: var(--gd-material-panel, linear-gradient(155deg, var(--studio-top, var(--card)), var(--studio-bottom, var(--input))));
     backdrop-filter: none; -webkit-backdrop-filter: none;
   }
   .draw-rail-heading { display:flex; align-items:center; gap:10px; min-width:0; margin-bottom:4px; }
@@ -1693,7 +1908,7 @@
       ellipse at 50% 40%,
       color-mix(in srgb, var(--accent) 9%, transparent),
       transparent 65%
-    ), linear-gradient(155deg, var(--studio-top,var(--card)), var(--studio-bottom,var(--input)));
+    ), var(--gd-material-panel, linear-gradient(155deg, var(--studio-top,var(--card)), var(--studio-bottom,var(--input))));
     backdrop-filter: none; -webkit-backdrop-filter: none;
     display: flex;
     flex-direction: column;
@@ -1860,11 +2075,17 @@
     min-width: 0;
     max-width: 100%;
   }
+  .alternatives-heading {
+    display:flex; align-items:center; justify-content:center; gap:8px; margin-bottom:8px;
+  }
+  .alternatives-heading .eyebrow { margin:0; }
+  .alternatives-count {
+    display:grid; place-items:center; min-width:24px; min-height:24px; padding:2px 6px;
+    border:1px solid var(--border); border-radius:999px; font-size:.75rem;
+    font-variant-numeric:tabular-nums; color:var(--text); background:var(--input);
+  }
   .liste-autres {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 5px;
-    justify-content: center;
+    display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr)); gap:8px;
   }
   .autre-tire {
     min-width: 0;
@@ -1874,9 +2095,10 @@
     color: var(--studio-muted, var(--muted));
     border: 1px solid var(--border);
     border-radius: var(--radius-sm);
-    padding: 4px 10px;
+    display:grid; grid-template-columns:auto minmax(0,1fr) 16px; align-items:center; gap:8px;
+    padding: 7px 10px;
     font-family: var(--font-body);
-    font-size: 0.78rem;
+    font-size: 0.85rem;
     cursor: pointer;
     transition: color 0.15s ease, border-color 0.15s ease;
   }
@@ -1933,14 +2155,14 @@
   .btn-filtres { display:flex; align-items:center; justify-content:center; flex-wrap:wrap; gap:8px; max-width:100%; min-height:40px; padding:6px 12px; color:var(--studio-text,var(--text)); background:linear-gradient(155deg,var(--studio-top,var(--card)),var(--studio-bottom,var(--input))); border:1px solid var(--border); border-radius:12px; font-size:.82rem; box-shadow:inset 0 1px color-mix(in srgb,var(--text) 12%,transparent),0 3px 8px var(--studio-shadow); transition:border-color 140ms ease; }
   .filter-trigger-icon { display:grid; place-items:center; color:var(--studio-ink,var(--accent)); }
   .filter-active-label { display:inline-flex; align-items:center; gap:3px; font-size:.72rem; color:var(--studio-text,var(--text)); border:1px solid var(--studio-outline,var(--accent)); border-radius:999px; padding:2px 6px; }
+  .filter-eligible-label { font-size:.72rem; color:var(--studio-text,var(--text)); overflow-wrap:anywhere; }
+  .filter-eligible-label .mono { font-weight:600; }
   .btn-filtres :global(.filter-chevron) { flex:none; transition:transform 160ms var(--ui-ease); }
   .btn-filtres[aria-expanded="true"] :global(.filter-chevron) { transform:rotate(180deg); }
   .btn-filtres:hover,.btn-filtres.actif,.btn-filtres[aria-expanded="true"] { border-color:var(--studio-outline,var(--accent)); }
   .panneau-filtres { width:100%; max-width:480px; min-width:0; display:flex; flex-direction:column; gap:10px; padding:12px; border-radius:var(--radius); border:1px solid var(--border); background:linear-gradient(155deg,var(--studio-top,var(--card)),var(--studio-bottom,var(--card))); box-shadow:inset 0 1px color-mix(in srgb,var(--text) 10%,transparent),0 5px 15px var(--studio-shadow); }
   .filter-heading { display:flex; align-items:center; gap:10px; padding:8px; min-width:0; background:var(--input); border:1px solid var(--border); border-radius:11px; }
   .filter-emblem { width:44px; height:44px; flex:none; display:grid; place-items:center; position:relative; border:1px solid var(--studio-outline,var(--accent)); border-radius:12px; color:var(--studio-ink,var(--accent)); background:var(--studio-top,var(--card)); }
-  .filter-orbit { position:absolute; inset:0; width:100%; height:100%; transition:transform 240ms var(--ui-ease); }
-  @media (hover:hover) and (pointer:fine) { .filter-heading:hover .filter-orbit { transform:rotate(25deg); } }
   .filter-heading-copy { min-width:0; overflow-wrap:anywhere; color:var(--studio-text,var(--text)); }
   .filter-heading-copy .eyebrow { color:var(--studio-muted,var(--muted)); }
   .filter-heading-copy strong { font-family:var(--font-display); font-size:1.04rem; }
@@ -1959,7 +2181,7 @@
   .compte-filtre strong { font-size:1.1rem; color:var(--studio-ink,var(--accent)); }
   .btn-reset-filtres { background:var(--studio-top,var(--card)); border:1px solid var(--border); border-radius:8px; color:var(--studio-danger-ink,var(--danger)); font-size:.76rem; min-height:32px; padding:5px 9px; }
   .btn-reset-filtres:hover { border-color:var(--studio-danger-ink,var(--danger)); }
-  @media (prefers-reduced-motion:reduce),(forced-colors:active) { .btn-filtres,.chip-filtre,.filter-orbit,.btn-filtres :global(.filter-chevron) { transition:none; } .filter-heading:hover .filter-orbit { transform:none; } }
+  @media (prefers-reduced-motion:reduce),(forced-colors:active) { .btn-filtres,.chip-filtre,.btn-filtres :global(.filter-chevron) { transition:none; } }
   @media (forced-colors:active) { .panneau-filtres,.filter-heading,.filter-emblem,.ligne-filtre,.pied-filtres,.btn-filtres,.btn-reset-filtres,.chip-filtre { border-color:ButtonText; box-shadow:none; } .chip-filtre.active,.btn-filtres.actif { border-color:Highlight; } .chip-filtre.active { forced-color-adjust:none; background:Highlight; color:HighlightText; } .filter-active-label { border-color:Highlight; } }
 
   /* Chronomètre : une seule définition par piste, effet fini et chiffres stables. */
@@ -2035,6 +2257,26 @@
     max-width: 32ch;
   }
 
+  .draw-tools { display:flex; flex-wrap:wrap; justify-content:center; align-items:center; gap:10px; width:100%; min-width:0; }
+  .draw-mode { display:flex; align-self:center; justify-self:center; width:min(100%, 235px); min-width:0; gap:4px; padding:4px; border:1px solid var(--studio-outline,var(--border)); border-radius:var(--radius-sm); background:var(--studio-bottom,var(--card)); }
+  .draw-mode button { flex:1; min-width:0; min-height:34px; padding:5px 8px; border:1px solid transparent; border-radius:calc(var(--radius-sm) * .75); background:transparent; color:var(--studio-text,var(--text)); font-size:.8rem; font-weight:650; overflow-wrap:anywhere; }
+  .draw-mode button.active { background:var(--accent); color:var(--on-accent); border-color:var(--studio-outline,var(--border)); }
+  .draw-mode button:disabled { cursor:default; opacity:.72; }
+  .draw-mode button:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+  .draw-mode-hint { margin:0; text-align:center; font-size:.8rem; color:var(--studio-muted,var(--muted)); overflow-wrap:anywhere; }
+  .draw-manual-actions { display:grid; justify-items:center; gap:6px; min-width:0; max-width:100%; }
+  .draw-cancel { min-height:36px; max-width:100%; padding:6px 16px; border:1px solid var(--studio-outline,var(--border)); border-radius:var(--radius-sm); background:transparent; color:var(--studio-text,var(--text)); font:inherit; font-size:.82rem; font-weight:600; overflow-wrap:anywhere; cursor:pointer; }
+  .draw-cancel:hover { border-color:var(--accent); color:var(--accent); }
+  .draw-cancel:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+  @media (forced-colors: active) { .draw-cancel { border-color:ButtonText; color:ButtonText; } }
+  .manual-draw-wheel { width:104px; max-width:100%; aspect-ratio:1; display:grid; place-items:center; color:var(--studio-ink,var(--accent)); }
+  .manual-draw-wheel svg { width:100%; height:100%; }
+  .manual-draw-rotor { transform-origin:48px 48px; }
+  .manual-draw-rotor.running { animation:manual-draw-turn 1.65s linear infinite; }
+  @keyframes manual-draw-turn { to { transform:rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce), (forced-colors: active) { .manual-draw-rotor.running { animation:none; } }
+  @media (forced-colors: active) { .draw-mode { border-color:CanvasText; } .draw-mode button.active { forced-color-adjust:none; background:Highlight; color:HighlightText; } .manual-draw-wheel { color:CanvasText; } }
+
   .tirer {
     font-family: var(--font-display);
     font-weight: 700;
@@ -2066,10 +2308,15 @@
     }
   }
 
+  @media (min-width: 1100px) {
+    .stage { grid-template-columns: minmax(0, min(34%, 420px)) minmax(0, 1fr); }
+    .reveal { min-height: 270px; }
+  }
+
   /* T8N — Crystal Draw & Session. Static facets; no extra timer or loop. */
   .rail, .reveal {
     border-color:var(--studio-outline,var(--border));
-    box-shadow:inset 0 1px color-mix(in srgb,var(--text) 13%,transparent), inset 0 -1px color-mix(in srgb,var(--text) 7%,transparent),0 4px 12px var(--studio-shadow,transparent);
+    box-shadow:var(--gd-material-depth,inset 0 1px color-mix(in srgb,var(--text) 13%,transparent), inset 0 -1px color-mix(in srgb,var(--text) 7%,transparent),0 4px 12px var(--studio-shadow,transparent));
   }
   .draw-rail-icon, .draw-wait-emblem > span, .chrono-medallion {
     border-color:var(--studio-outline,var(--border));
@@ -2118,4 +2365,123 @@
     .draw-details:focus-visible,.autre-tire:focus-visible,.lien-biblio:focus-visible,.chip:focus-visible,.cover-resultat:focus-visible { outline-color:Highlight; }
   }
 
+  /* B07 — enrich the existing finite sheen; no new animation or DOM layer. */
+  @media (forced-colors:none) {
+    .reveal[data-result-material]:not([data-result-material="classic"]) .reveal-label {
+      background:var(--gd-material-panel, var(--card));
+      box-shadow:inset 0 1px color-mix(in srgb,var(--text) 12%,transparent);
+    }
+    .reveal[data-result-material]:where(:not([data-result-material="classic"]):not([data-result-material="soft-touch"]):not([data-result-material="velvet"])) .reveal-sheen {
+      background: linear-gradient(122deg,transparent 23%,color-mix(in srgb,var(--accent) 10%,transparent) 43%,color-mix(in srgb,var(--text) 11%,transparent) 45%,transparent 47%), radial-gradient(ellipse at 50% 30%,color-mix(in srgb,var(--accent) 24%,transparent),transparent 68%);
+      box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--accent) 60%,transparent),inset 0 0 0 4px color-mix(in srgb,var(--accent) 13%,transparent);
+    }
+    .reveal[data-result-material="soft-touch"] .reveal-sheen { animation:none; background:none; box-shadow:none; }
+    .reveal[data-result-material="soft-touch"] .nom-jeu::after { display:none; }
+    .reveal[data-result-material="velvet"] .reveal-sheen { animation:none; background:none; box-shadow:none; }
+    .reveal[data-result-material="velvet"] .nom-jeu::after { display:none; }
+  }
+
+  /* A07 — cinematic result. Keep a single cover and a single result DOM;
+     compact windows stack, wide windows show the artwork alongside details. */
+  .result-layout, .result-body {
+    display:flex; flex-direction:column; align-items:center; justify-content:center;
+    min-width:0; max-width:100%; width:100%; gap:var(--space-2);
+  }
+  .result-layout { position:relative; }
+  .result-body > * { min-width:0; max-width:100%; }
+  .result-layout .cover-resultat { flex:none; margin:0; max-width:100%; }
+  .result-layout .cover-resultat :global(.gamedraw-cover-frame.result) {
+    width:min(144px, 42vw); height:auto; aspect-ratio:11 / 15;
+    background:var(--gd-material-panel,linear-gradient(150deg,var(--studio-top,var(--card)),var(--input)));
+  }
+  @media(forced-colors:none) {
+    .reveal[data-result-material]:not([data-result-material="classic"]) .result-layout .cover-resultat :global(.gamedraw-cover-frame.result) { border:1px solid var(--studio-outline,var(--border)); box-shadow:var(--gd-material-depth,none); }
+  }
+  .result-layout .cover-resultat :global(.gamedraw-cover-placeholder) { width:110px; height:150px; }
+  .result-actions { display:flex; flex-wrap:wrap; justify-content:center; align-items:center; gap:8px; }
+  .result-actions .draw-details { min-height:40px; }
+  .result-body .nom-jeu { text-wrap:balance; max-inline-size:34ch; }
+  .result-actions .draw-details { max-width:100%; white-space:normal; overflow-wrap:anywhere; }
+  .result-body .autres-tires { width:100%; }
+  .result-body .autre-tire { text-align:start; min-height:44px; }
+  .alternative-rank {
+    display:grid; place-items:center; min-width:28px; min-height:28px; padding:2px 4px;
+    border:1px solid var(--border); border-radius:7px; color:var(--studio-text,var(--text));
+    background:var(--input); font-size:.72rem; font-variant-numeric:tabular-nums;
+  }
+  .alternative-name { min-width:0; overflow-wrap:anywhere; }
+  .alternative-arrow { width:16px; height:16px; }
+  @media (forced-colors:active) {
+    .alternative-rank,.alternatives-count { border-color:CanvasText; color:CanvasText; background:Canvas; }
+  }
+  @media (min-width:1250px) and (min-height:540px) {
+    .result-layout.has-cover {
+      display:grid; grid-template-columns:minmax(0, min(34%, 220px)) minmax(0, 1fr);
+      align-items:center; justify-items:center; gap:clamp(16px,2vw,32px);
+      width:100%; max-width:100%; padding:8px 0;
+    }
+    .result-layout.has-cover .cover-resultat { width:100%; }
+    .result-layout.has-cover .cover-resultat :global(.gamedraw-cover-frame.result) {
+      width:100%; height:auto; aspect-ratio:11 / 15; max-width:220px; margin-inline:auto;
+    }
+    .result-body .nom-jeu { font-size:clamp(1.35rem,2.1vw,2.4rem); }
+    .result-body .barre-chrono, .result-body .chrono-segments, .result-body .chrono-bombe { max-width:380px; }
+  }
+  @media (forced-colors:active) {
+    .result-layout .cover-resultat :global(.gamedraw-cover-frame) { box-shadow:none; border-color:CanvasText; }
+  }
+
+
+  /* B08 — material-specific optics on the existing finite sheen only.
+     Classic and Soft Touch remain unchanged; no extra animated layer. */
+  @media (forced-colors:none) {
+    .reveal[data-result-material="liquid"] .reveal-sheen { background:linear-gradient(116deg,transparent 18%,color-mix(in srgb,var(--accent) 13%,transparent) 37%,color-mix(in srgb,var(--text) 17%,transparent) 41%,transparent 46% 61%,color-mix(in srgb,var(--accent) 9%,transparent) 62%,transparent 66%),radial-gradient(ellipse at 35% 12%,color-mix(in srgb,var(--accent) 24%,transparent),transparent 72%); }
+    .reveal[data-result-material="crystal"] .reveal-sheen { background:linear-gradient(124deg,transparent 24%,color-mix(in srgb,var(--accent) 14%,transparent) 43%,color-mix(in srgb,var(--text) 14%,transparent) 44%,transparent 45% 68%,color-mix(in srgb,var(--accent) 12%,transparent) 69%,transparent 71%),radial-gradient(ellipse at 50% 30%,color-mix(in srgb,var(--accent) 25%,transparent),transparent 68%); }
+    .reveal[data-result-material="satin"] .reveal-sheen { background:linear-gradient(155deg,color-mix(in srgb,var(--text) 9%,transparent),transparent 60%),radial-gradient(ellipse at 50% 20%,color-mix(in srgb,var(--accent) 15%,transparent),transparent 75%); box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--accent) 35%,transparent); }
+    .reveal[data-result-material="titanium"] .reveal-sheen { background:linear-gradient(98deg,transparent 34%,color-mix(in srgb,var(--text) 10%,transparent) 48%,transparent 52%),radial-gradient(ellipse at 50% 35%,color-mix(in srgb,var(--accent) 13%,transparent),transparent 68%); }
+    .reveal[data-result-material="obsidian"] .reveal-sheen { background:linear-gradient(132deg,transparent 35%,color-mix(in srgb,var(--accent) 9%,transparent) 48%,transparent 52%),radial-gradient(ellipse at 50% 28%,color-mix(in srgb,var(--accent) 13%,transparent),transparent 65%); box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--accent) 40%,transparent); }
+    .reveal[data-result-material="frosted"] .reveal-sheen { background:linear-gradient(165deg,color-mix(in srgb,var(--text) 10%,transparent),transparent 75%),radial-gradient(ellipse at 50% 12%,color-mix(in srgb,var(--accent) 20%,transparent),transparent 85%); }
+    .reveal[data-result-material="pearl"] .reveal-sheen { background:linear-gradient(120deg,transparent 20%,color-mix(in srgb,var(--text) 13%,transparent) 43%,transparent 51% 67%,color-mix(in srgb,var(--accent) 10%,transparent) 74%,transparent 83%); }
+    .reveal[data-result-material="ember"] .reveal-sheen { background:radial-gradient(ellipse at 80% 100%,color-mix(in srgb,var(--accent) 22%,transparent),transparent 72%); }
+  }
+
+  /* B11 — optical session instruments. Reuse the effective draw material,
+     existing DOM and finish tokens. No moving sheen on the timer. */
+  @media (forced-colors:none) {
+    .reveal[data-result-material="liquid"] { --gd-chrono-optic:linear-gradient(125deg,var(--gd-finish-top,var(--studio-top,var(--card))) 0%,var(--card) 37%,var(--studio-bottom,var(--input)) 39%,var(--card) 75%,var(--gd-finish-top,var(--studio-top,var(--card)))); }
+    .reveal[data-result-material="crystal"] { --gd-chrono-optic:linear-gradient(145deg,var(--gd-finish-top,var(--studio-top,var(--card))) 0%,var(--card) 44%,var(--studio-bottom,var(--input)) 46%,var(--card) 100%); }
+    .reveal[data-result-material="satin"] { --gd-chrono-optic:linear-gradient(168deg,var(--gd-finish-top,var(--studio-top,var(--card))),var(--card) 55%,var(--studio-bottom,var(--input))); }
+    .reveal[data-result-material="titanium"] { --gd-chrono-optic:repeating-linear-gradient(0deg,var(--card) 0 2px,color-mix(in srgb,var(--card) 80%,var(--gd-finish-top,var(--studio-top,var(--card)))) 2px 4px); }
+    .reveal[data-result-material="obsidian"] { --gd-chrono-optic:linear-gradient(160deg,var(--card),var(--studio-bottom,var(--input)) 65%,var(--card)); }
+    .reveal[data-result-material="frosted"] { --gd-chrono-optic:radial-gradient(ellipse at 18% 0%,var(--gd-finish-top,var(--studio-top,var(--card))),var(--card) 65%,var(--studio-bottom,var(--input))); }
+    .reveal[data-result-material="velvet"] { --gd-chrono-optic:radial-gradient(ellipse at 50% 4%,var(--gd-finish-top,var(--studio-top,var(--card))),var(--card) 53%,var(--gd-finish-bottom,var(--studio-bottom,var(--card))) 100%); }
+    .reveal[data-result-material="pearl"] { --gd-chrono-optic:radial-gradient(ellipse at 12% 0%,var(--gd-finish-top,var(--studio-top,var(--card))),transparent 65%),linear-gradient(155deg,var(--card) 12%,var(--gd-finish-bottom,var(--studio-bottom,var(--card))) 50%,var(--gd-finish-top,var(--studio-top,var(--card))) 74%,var(--card)); }
+    .reveal[data-result-material="ember"] { --gd-chrono-optic:radial-gradient(ellipse at 85% 100%,var(--gd-finish-top,var(--studio-top,var(--card))),transparent 70%),linear-gradient(168deg,var(--gd-finish-bottom,var(--studio-bottom,var(--card))),var(--card) 48%,var(--gd-finish-bottom,var(--studio-bottom,var(--card)))); }
+    .reveal[data-result-material]:not([data-result-material="classic"]) :is(.countdown,.chrono-medallion) {
+      background:var(--gd-chrono-optic,var(--card));
+      box-shadow:inset 0 1px var(--gd-finish-edge,var(--border)),inset 0 -1px var(--gd-finish-bottom,var(--studio-bottom,var(--input)));
+    }
+    .reveal[data-result-material]:not([data-result-material="classic"]) :is(.barre-chrono,.meche-piste,.verre-sablier) {
+      background:var(--gd-chrono-optic,var(--card));
+      box-shadow:inset 0 1px 2px var(--gd-finish-shadow,var(--studio-shadow,transparent));
+    }
+    .reveal[data-result-material]:not([data-result-material="classic"]) :is(.remplissage-chrono,.meche-restante,.sable,.segment:not(.eteint)) {
+      box-shadow:inset 0 1px var(--gd-finish-edge,#ffffff55);
+    }
+    .reveal[data-result-material="soft-touch"] :is(.countdown,.chrono-medallion,.barre-chrono,.meche-piste,.verre-sablier,.remplissage-chrono,.meche-restante,.sable,.segment) { box-shadow:none; }
+    .reveal[data-result-material="soft-touch"] .barre-chrono.defilant .remplissage-chrono { animation:none; }
+  }
+
+  /* Q77 — compact vertical rhythm on laptop work areas; scrolling remains available. */
+  .window-navigation :global(.gd-dropdown.iconOnly) { flex:0 0 36px; width:36px; }
+  @media (min-width:800px) and (max-height:850px) {
+    main,.vue-fondu,.zone-accueil { gap:clamp(10px,1.7vh,16px); }
+    .recap { gap:clamp(10px,1.7vh,16px); padding:12px; }
+    .reveal { min-height:220px; padding:16px; }
+    .tirer { min-height:48px; padding:10px 16px; }
+  }
+  @media (min-width:800px) and (max-height:680px) {
+    .reveal { min-height:190px; padding:12px; }
+    .recap { padding:9px; }
+  }
 </style>

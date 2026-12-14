@@ -62,7 +62,7 @@
   .first-update-error { color:var(--danger); overflow-wrap:anywhere; font-size:.84rem; }
 
   /* T8L — equally legible consent choices, no backdrop blur */
-  .first-update-dialog { position:fixed; inset:0; overscroll-behavior:contain; background:linear-gradient(145deg,var(--studio-top,var(--card)),var(--studio-bottom,var(--card))); color:var(--studio-text,var(--text)); box-shadow:0 12px 28px var(--studio-shadow,#0002),0 28px 64px #0005,inset 0 1px color-mix(in srgb,var(--text) 16%,transparent); }
+  .first-update-dialog { position:fixed; inset:0; overscroll-behavior:contain; background:var(--gd-material-panel,linear-gradient(145deg,var(--studio-top,var(--card)),var(--studio-bottom,var(--card)))); color:var(--studio-text,var(--text)); box-shadow:0 12px 28px var(--studio-shadow,#0002),0 28px 64px #0005,inset 0 1px color-mix(in srgb,var(--text) 16%,transparent); }
   .first-update-dialog::backdrop { background:#0009; }
   .first-update-icon { background:var(--input); color:var(--studio-ink,var(--accent)); border:1px solid var(--studio-outline,var(--accent)); box-shadow:inset 0 1px color-mix(in srgb,var(--text) 16%,transparent),0 4px 10px var(--studio-shadow,#0002); }
   .first-update-kicker,.first-update-privacy :global(svg) { color:var(--studio-ink,var(--accent)); }

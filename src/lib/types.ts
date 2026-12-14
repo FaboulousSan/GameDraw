@@ -121,12 +121,14 @@ export interface SourcesCoverActives {
   rawg: boolean;
   steam: boolean;
   steamgriddb: boolean;
+  igdb: boolean;
 }
 
 export const SOURCES_COVER_PAR_DEFAUT: SourcesCoverActives = {
   rawg: true,
   steam: true,
   steamgriddb: true,
+  igdb: true,
 };
 
 // --- jeux/<platformId>.json ------------------------------------------------
@@ -182,10 +184,20 @@ export interface AppConfig {
   // DEFAULT_SESSION_MINUTES), maintenant réglables.
   animationStyle: AnimationStyleName;
   revealEffect: RevealEffectName;
+  /** Optional for older configurations; automatic remains the default. */
+  drawManualStop?: boolean; // legacy field, retained for downgrade
+  /** Explicit launch preference; the home switch is session-only. */
+  drawDefaultManualStop?: boolean;
   animationDurationMs: number; // durée de l'animation de TIRAGE (avant révélation)
   // Ajouté en v20 : durée de l'effet de RÉVÉLATION, séparée de celle du
   // tirage — jusqu'ici seule celle du tirage était réglable.
   revealDurationMs: number;
+  /** Optional for existing 1.0.8 configs; invalid or missing values use Classic. */
+  material?: import("./materials").MaterialName | null;
+  materialOverrides?: import("./materials").MaterialOverrides | null;
+  materialFinish?: import("./materials").MaterialFinish | null;
+  christmas?: import("./christmas").ChristmasSettings | null;
+  fxPerformanceProfile?: import("./effects/engine").FxPerformanceProfile | null;
   eviterRepetitions: boolean; // désactiver = tirage 100% aléatoire, sans pool anti-répétition
   avertirAvantNouveauTirage: boolean; // confirmation si une session chronométrée est active
   notifierFinSession: boolean; // notification intégrée de fin de session
@@ -290,7 +302,11 @@ export const DEFAULT_CONFIG: AppConfig = {
   animationStyle: "cartes",
   revealEffect: "confettis",
   animationDurationMs: 1800,
+  drawManualStop: false,
+  drawDefaultManualStop: false,
   revealDurationMs: 1200,
+  material: "classic",
+  fxPerformanceProfile: "classic",
   eviterRepetitions: true,
   avertirAvantNouveauTirage: true,
   notifierFinSession: true,
@@ -309,7 +325,7 @@ export const DEFAULT_CONFIG: AppConfig = {
   ],
   nombreHistorique: 50,
   densite: "normal",
-  afficherSelecteurTheme: true,
+  afficherSelecteurTheme: false,
   ledAnimation: "pulse",
   sonsActifs: true,
   volumeSons: 0.6,
@@ -370,6 +386,8 @@ export interface Game {
   description: string;
   commentaire: string;
   typeFin: string; // libre, pertinent surtout si statut = Termine/Abandonne
+  steamAppId?: number; // association explicite, indépendante de la jaquette
+  steamGridArtworkId?: string; // identifiant public de la jaquette SteamGridDB actuellement enregistrée
   cover: string | null; // chemin absolu local (copié dans le dossier de données), jamais une URL distante
   // Ajoutés en v6 : deux marqueurs rapides à cœur, distincts des tags libres
   // — "Envie de faire" (pour prioriser le backlog) et "Coup de cœur" (les

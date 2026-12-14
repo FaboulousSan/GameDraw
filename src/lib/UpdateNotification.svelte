@@ -19,7 +19,7 @@
 <aside class="gd-update-pop" in:fly={{ y: -10, duration: motionDuration(240) }} out:fade={{ duration: motionDuration(180) }} aria-labelledby="gd-update-title" role="status">
   <div class="gd-update-glow" aria-hidden="true"></div>
   <div class="gd-update-header">
-    <span class="gd-update-emblem" aria-hidden="true"><svg class="gd-update-orbit" viewBox="0 0 48 48" fill="none"><rect x="3" y="3" width="42" height="42" rx="13" stroke="currentColor" stroke-dasharray="3 5"/><path d="M15 3h18a12 12 0 0 1 12 12" stroke="currentColor" stroke-linecap="round"/></svg><Sparkles size={21}/></span>
+    <span class="gd-update-emblem gd-emblem" aria-hidden="true"><Sparkles size={21}/></span>
     <span class="gd-update-label">{preview ? tr(langue,"APERÇU DE LA NOTIFICATION","NOTIFICATION PREVIEW") : tr(langue, "MISE À JOUR DISPONIBLE", "UPDATE AVAILABLE")}</span>
     <button class="gd-update-close" type="button" aria-label={tr(langue, "Plus tard", "Later")} onclick={onDismiss}><X size={17}/></button>
   </div>
@@ -79,15 +79,24 @@
   .gd-update-glow { opacity:0; }
   @keyframes gd-pulse { 0%{transform:scale(.78);opacity:0} 35%{opacity:.28} 100%{transform:scale(1.14);opacity:0} }
   .gd-update-emblem { position:relative; width:46px; height:46px; background:linear-gradient(145deg,var(--studio-top,var(--card)),var(--studio-bottom,var(--card))); border-color:var(--studio-outline,var(--border)); box-shadow:inset 0 1px color-mix(in srgb,var(--text) 13%,transparent),0 3px 8px var(--studio-shadow,transparent); }
-  .gd-update-orbit { position:absolute; inset:0; width:100%; height:100%; opacity:.55; pointer-events:none; transition:transform 240ms var(--ui-ease); }
   .gd-update-close { width:34px; height:34px; background:var(--input); border:1px solid var(--border); }
   .gd-update-versions { background:var(--input); box-shadow:inset 0 2px 5px var(--studio-shadow,transparent); }
   .gd-update-versions strong { border:1px solid var(--studio-outline,var(--border)); border-radius:7px; padding:3px 7px; background:var(--card); }
   .gd-update-versions small { max-width:100%; }
   .gd-update-later { background:linear-gradient(145deg,var(--studio-top,var(--card)),var(--studio-bottom,var(--card))); border-color:var(--border); color:var(--studio-text,var(--text)); }
   .gd-update-safe { border-top:1px solid var(--border); padding-top:10px; }
-  @media (hover:hover) and (pointer:fine) and (prefers-reduced-motion:no-preference) { .gd-update-pop:hover .gd-update-orbit { transform:rotate(12deg); } .gd-update-later:hover,.gd-update-close:hover { border-color:var(--studio-outline,var(--accent)); } }
-  @media (prefers-reduced-motion:reduce),(forced-colors:active) { .gd-update-pop { transform:none !important; opacity:1 !important; } .gd-update-glow,.gd-update-emblem { animation:none; } .gd-update-pop .gd-update-orbit,.gd-update-pop .gd-update-primary:hover { transform:none; transition:none; } .gd-update-actions button { transition:none; } }
+  @media (hover:hover) and (pointer:fine) and (prefers-reduced-motion:no-preference) { .gd-update-later:hover,.gd-update-close:hover { border-color:var(--studio-outline,var(--accent)); } }
+  @media (prefers-reduced-motion:reduce),(forced-colors:active) { .gd-update-pop { transform:none !important; opacity:1 !important; } .gd-update-glow,.gd-update-emblem { animation:none; } .gd-update-pop .gd-update-primary:hover { transform:none; transition:none; } .gd-update-actions button { transition:none; } }
   @media (forced-colors:active) { .gd-update-pop,.gd-update-emblem,.gd-update-versions,.gd-update-versions strong,.gd-update-close,.gd-update-later { background:Canvas; color:CanvasText; border-color:CanvasText; box-shadow:none; } .gd-update-glow,.gd-update-pop::before { display:none; } .gd-update-safe { border-color:CanvasText; } .gd-update-pop button:focus-visible { outline-color:Highlight; } }
+
+  /* A10 — static notification materials, independent from surrounding view. */
+  @media (forced-colors:none) {
+    .gd-update-pop {
+      background:var(--gd-material-panel,linear-gradient(150deg,var(--studio-top,var(--card)),var(--studio-bottom,var(--card))));
+      box-shadow:var(--gd-material-depth,inset 0 1px color-mix(in srgb,var(--text) 12%,transparent),0 5px 12px var(--studio-shadow,rgba(0,0,0,.2)),0 18px 38px var(--studio-shadow,rgba(0,0,0,.2)));
+    }
+  }
+  .gd-update-close { flex-shrink:0; }
+  @media (max-width:380px) { .gd-update-actions button { flex-basis:100%; } .gd-update-versions small { margin-left:0; } }
 
 </style>

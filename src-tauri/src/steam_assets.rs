@@ -6,7 +6,7 @@ use serde_json::Value;
 /// Résout au plus deux jaquettes portrait natives, de la meilleure à la normale.
 /// Ne jamais substituer `header` (paysage) lorsque `library_capsule` existe.
 pub fn portrait_urls(app_id: i64, payload: &Value) -> Vec<String> {
-    if app_id <= 0 { return Vec::new(); }
+    if !(1..=u32::MAX as i64).contains(&app_id) { return Vec::new(); }
     let Some(items) = payload.get("response")
         .and_then(|v| v.get("store_items")).and_then(Value::as_array) else { return Vec::new() };
     let Some(assets) = items.iter()
@@ -29,13 +29,13 @@ pub fn portrait_urls(app_id: i64, payload: &Value) -> Vec<String> {
         if filename.is_empty() || filename.len() > 256 || filename.starts_with('/') { return None; }
         let valid = filename.split('/').all(|seg| !seg.is_empty() && seg != "." && seg != ".."
             && seg.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.')));
-        if !valid { return None; }
+        if !valid || !filename.rsplit_once('.').is_some_and(|(_, ext)| matches!(ext.to_ascii_lowercase().as_str(), "jpg" | "jpeg" | "png" | "webp")) { return None; }
         Some(format!("https://shared.steamstatic.com/store_item_assets/{prefix}{filename}{suffix}"))
     }).collect()
 }
 
 pub fn legacy_portrait_urls(app_id: i64) -> Vec<String> {
-    if app_id <= 0 { return Vec::new(); }
+    if !(1..=u32::MAX as i64).contains(&app_id) { return Vec::new(); }
     let base = format!("https://shared.steamstatic.com/store_item_assets/steam/apps/{app_id}");
     ["library_600x900_2x.jpg", "library_600x900.jpg", "library_600x900.png"]
         .iter().map(|name| format!("{base}/{name}")).collect()

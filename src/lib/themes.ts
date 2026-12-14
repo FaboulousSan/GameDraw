@@ -191,9 +191,9 @@ export const THEMES: Record<ThemeName, ThemeTokens> = {
     danger: "#FF4D6D", warning: "#FFD166", text: "#FFFFFF", glow: "#FF6EC7",
   },
   sang: {
-    accent: "#8B1A3D", success: "#D4AF37", bg: "#12060B", card: "#2B1420",
-    input: "#1C0A12", border: "#4A1E33", darkbg: "#080304", muted: "#C9A0AE",
-    danger: "#E03E5C", warning: "#D4AF37", text: "#FFFFFF", glow: "#8B1A3D",
+    accent: "#F4C542", success: "#E9B93E", bg: "#220606", card: "#420C0C",
+    input: "#300808", border: "#805021", darkbg: "#160404", muted: "#E5C49B",
+    danger: "#FF6860", warning: "#F4C542", text: "#FFF5DE", glow: "#D72323",
   },
   abysse: {
     accent: "#2DD4BF", success: "#4ADE80", bg: "#04121A", card: "#0F2730",
@@ -235,6 +235,9 @@ export function applyTheme(name: ThemeName): void {
   root.setProperty("--bg", t.bg);
   root.setProperty("--card", t.card);
   root.setProperty("--input", t.input);
+  const lightInput = relativeLuminance(t.input) >= Math.sqrt(0.0525) - 0.05;
+  root.setProperty("--gd-native-scheme", lightInput ? "light" : "dark");
+  root.setProperty("--gd-snow-crystal", lightInput ? "#789fbd" : "#eaf7ff");
   root.setProperty("--border", t.border);
   root.setProperty("--darkbg", t.darkbg);
   root.setProperty("--muted", t.muted);
@@ -301,6 +304,8 @@ export function themePresentation(t: ThemeTokens) {
     text: readableInk(t.text, surfaces),
     outline: readableInk(t.accent, surfaces, 3),
     "danger-ink": readableInk(t.danger, surfaces),
+    "success-ink": readableInk(t.success, surfaces),
+    "warning-ink": readableInk(t.warning, surfaces),
     "on-danger": accentForeground(t.danger),
     shadow: light ? "#172a4814" : "#00000029",
   };

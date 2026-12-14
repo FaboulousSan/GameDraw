@@ -2,8 +2,9 @@
   import { onDestroy } from "svelte";
   import { dataModal } from "./data-modal.mjs";
   import { hasTagInput } from "./tag-input.mjs";
+  import CollectionOrder from "./CollectionOrder.svelte";
   import LibraryPager from "./LibraryPager.svelte";
-  import { libraryPage } from "./library-page.mjs";
+  import { addCollectionSelection, collectionIds, countSelectedIds, clampLibraryPage, libraryPage, filterCollection, sortedCollection, type CollectionSort } from "./library-page.mjs";
   import CoverImage from "./CoverImage.svelte";
   import { motionEntrance } from "./ui-motion";
   import { gameCardMotion } from "./theme-motion.mjs";
@@ -20,7 +21,6 @@
     supprimerJeu,
     ajouterPlusieursJeux,
     supprimerPlusieursJeux,
-    filtrerJeux,
     importerLignes,
     type LigneImport,
   } from "./library";
@@ -38,6 +38,8 @@
   import { tr, labelStatut } from "./i18n";
 
   let {
+    sortOrder,
+    onSortChange,
     platformId,
     platforms,
     library,
@@ -51,6 +53,8 @@
     onPlatformChange,
     onOuvrirJeu,
   }: {
+    sortOrder: CollectionSort;
+    onSortChange: (value: CollectionSort) => void;
     platformId: string | null;
     platforms: Platform[];
     library: GameLibrary | null;
@@ -66,6 +70,8 @@
   } = $props();
 
   let recherche = $state("");
+  let searchInput = $state<HTMLInputElement>();
+  function clearSearch() { recherche = ""; searchInput?.focus(); }
   let nouveauNom = $state("");
   let filtreStatut = $state<StatutJeu | "Tous">("Tous");
   let steamOuvert = $state(false);
@@ -92,21 +98,27 @@
 
   const IconeNote = $derived(ICONE_NOTATION_COMPOSANTS[config.iconeNotation]);
 
-  const jeuxFiltres = $derived(
-    library
-      ? filtrerJeux(library.jeux, recherche).filter((j) => filtreStatut === "Tous" || j.statut === filtreStatut)
-      : []
-  );
+  const jeuxTries = $derived(library ? sortedCollection(library.jeux, config.langue, sortOrder) : []);
+  const jeuxFiltres = $derived(filterCollection(jeuxTries, recherche, filtreStatut));
 
   let requestedPage = $state(0);
   let pageAnchor = $state<HTMLDivElement>();
   const pageInfo = $derived(libraryPage(jeuxFiltres, requestedPage));
+  const filteredIds = $derived(collectionIds(jeuxFiltres));
+  const existingIds = $derived(collectionIds(library?.jeux ?? []));
+  const selectionVisible = $derived(jeuxSelectionnes.size ? countSelectedIds(jeuxSelectionnes, filteredIds) : 0);
+  const selectionHorsFiltre = $derived(jeuxSelectionnes.size - selectionVisible);
+  $effect(() => {
+    if (!library || library.platformId !== platformId || !jeuxSelectionnes.size) return;
+    const retained = [...jeuxSelectionnes].filter(id => existingIds.has(id));
+    if (retained.length !== jeuxSelectionnes.size) jeuxSelectionnes = new Set(retained);
+  });
   // Reset only on filter/platform change, not on page navigation or selection.
-  $effect(() => { void platformId; void recherche; void filtreStatut; requestedPage = 0; });
+  $effect(() => { void platformId; void recherche; void filtreStatut; void sortOrder; requestedPage = 0; });
   $effect(() => { if (requestedPage !== pageInfo.page) requestedPage = pageInfo.page; });
   $effect(() => { void platformId; jeuxSelectionnes = new Set(); modeSelection = false; menuJeu = null; tagEdition = null; });
   function goPage(index: number, fromBottom = false) {
-    requestedPage = libraryPage(jeuxFiltres, index).page;
+    requestedPage = clampLibraryPage((jeuxFiltres).length, index);
     if (fromBottom) {
       pageAnchor?.querySelector("select")?.focus({ preventScroll: true });
       pageAnchor?.scrollIntoView({ block: "start", behavior: "auto" });
@@ -131,7 +143,10 @@
       if (!cible || !library || platformId !== cible || library.platformId !== cible) {
         throw new Error("Catalogue platform changed.");
       }
-      const bibliothequeAvecJeu = ajouterJeu(library, nom);
+      const added = ajouterJeu(library, nom);
+      const last = added.jeux[added.jeux.length - 1];
+      const bibliothequeAvecJeu = steamAppId && Number.isSafeInteger(steamAppId) && steamAppId > 0 && steamAppId <= 0xffffffff
+        ? modifierJeu(added, last.id, { steamAppId }) : added;
       await onLibraryChange(bibliothequeAvecJeu, true);
       if (!coverUrl && !steamAppId) return null;
       const nouveauJeu = bibliothequeAvecJeu.jeux[bibliothequeAvecJeu.jeux.length - 1];
@@ -157,8 +172,8 @@
   // --- Menu contextuel (clic droit sur une carte de jeu) -------------------
   let menuJeu = $state<{ x: number; y: number; titre: string; actions: ActionMenu[] } | null>(null);
 
-  function appliquerAuGroupe(ids: string[], patch: Partial<Game>) {
-    if (!library || ids.length === 0) return;
+  function appliquerAuGroupe(ids: string[], patch: Partial<Game>, target = platformId) {
+    if (!library || !target || platformId !== target || library.platformId !== target || ids.length === 0) return;
     onLibraryChange(modifierPlusieursJeux(library, ids, patch));
     afficherMessageImport(config.langue === "en" ? `${ids.length} game(s) updated.` : `${ids.length} jeu(x) mis à jour.`);
   }
@@ -181,9 +196,9 @@
     const actions: ActionMenu[] = [];
     if (!groupe) {
       actions.push(
-        { label: tr(config.langue, "Ouvrir la fiche / Modifier", "Open / Edit details"), icone: Award, action: () => onOuvrirJeu(jeu.id) },
+        { label: tr(config.langue, "Ouvrir la fiche / Modifier", "Open / Edit details"), icone: Award, action: () => { if (platformId === lib.platformId && library?.platformId === lib.platformId) onOuvrirJeu(jeu.id); } },
         { label: tr(config.langue, "Dupliquer la fiche", "Duplicate game"), icone: Copy, action: () => {
-          if (!library) return;
+          if (!library || platformId !== lib.platformId || library.platformId !== lib.platformId) return;
           onLibraryChange(dupliquerJeu(library, jeu.id));
           afficherMessageImport(tr(config.langue, "Fiche dupliquée : le backlog grandit encore !", "Game duplicated: your backlog grows again!"));
         } },
@@ -196,7 +211,7 @@
         groupe: i === 0 ? tr(config.langue, "Changer le statut", "Set status") : undefined,
         actif: unSeul((j) => j.statut === statut.id),
         icone: CheckCircle2,
-        action: () => appliquerAuGroupe(ids, { statut: statut.id }),
+        action: () => appliquerAuGroupe(ids, { statut: statut.id }, lib.platformId),
       });
     }
     const bascules: { cle: "coupDeCoeur" | "envieDeFaire" | "complete100" | "dejaFait"; vrai: string; faux: string; icone: ActionMenu["icone"] }[] = [
@@ -212,7 +227,7 @@
         groupe: i === 0 ? tr(config.langue, "Actions rapides", "Quick actions") : undefined,
         icone: option.icone,
         actif: tousActifs,
-        action: () => appliquerAuGroupe(ids, { [option.cle]: !tousActifs } as Partial<Game>),
+        action: () => appliquerAuGroupe(ids, { [option.cle]: !tousActifs } as Partial<Game>, lib.platformId),
       });
     }
     actions.push({
@@ -229,12 +244,13 @@
     if (!groupe) {
       actions.push({ label: tr(config.langue, "Sélectionner / désélectionner", "Select / deselect"), icone: SquareCheck,
         groupe: tr(config.langue, "Sélection", "Selection"), action: () => {
+          if (platformId !== lib.platformId || library?.platformId !== lib.platformId) return;
           if (!modeSelection) modeSelection = true;
           basculerSelection(jeu.id);
         } });
     } else {
       actions.push({ label: tr(config.langue, "Désélectionner tout", "Deselect all"), icone: Square,
-        groupe: tr(config.langue, "Sélection", "Selection"), action: toutDeselectionner });
+        groupe: tr(config.langue, "Sélection", "Selection"), action: () => { if (platformId === lib.platformId && library?.platformId === lib.platformId) toutDeselectionner(); } });
     }
     actions.push({
       label: groupe ? tr(config.langue, `Supprimer les ${ids.length} jeux…`, `Delete ${ids.length} games…`)
@@ -246,9 +262,11 @@
         const ok = await confirmer(groupe
           ? tr(config.langue, `Supprimer définitivement ${ids.length} jeux sélectionnés ?`, `Delete ${ids.length} selected games permanently?`)
           : tr(config.langue, `Supprimer « ${jeu.nom} » de la bibliothèque ?`, `Delete “${jeu.nom}” from the library?`));
-        if (!ok || !library) return;
+        if (!ok || !library || platformId !== lib.platformId || library.platformId !== lib.platformId) return;
+        const deleted = new Set(ids);
+        if (!library.jeux.some(j => deleted.has(j.id))) return;
         onLibraryChange(supprimerPlusieursJeux(library, ids));
-        jeuxSelectionnes = new Set([...jeuxSelectionnes].filter((id) => !ids.includes(id)));
+        jeuxSelectionnes = new Set([...jeuxSelectionnes].filter((id) => !deleted.has(id)));
         afficherMessageImport(tr(config.langue, "Jeu(x) supprimé(s).", "Game(s) deleted."));
       },
     });
@@ -272,7 +290,8 @@
   function validerTags() {
     if (!tagEdition || !library || !hasTagInput(tagsSaisie)) return;
     if (platformId !== tagEdition.platformId || library.platformId !== tagEdition.platformId) { annulerTags(); return; }
-    const ids = tagEdition.ids.filter(id => library?.jeux.some(j => j.id === id));
+    const available = new Set(library.jeux.map(j => j.id));
+    const ids = tagEdition.ids.filter(id => available.has(id));
     const nombre = ids.length;
     if (!nombre) { annulerTags(); return; }
     const next = ajouterTagsPlusieursJeux(library, ids, tagsSaisie);
@@ -283,7 +302,7 @@
   }
 
   function toutSelectionner() {
-    jeuxSelectionnes = new Set(jeuxFiltres.map((j) => j.id));
+    jeuxSelectionnes = addCollectionSelection(jeuxSelectionnes, jeuxFiltres);
   }
 
   function toutDeselectionner() {
@@ -291,14 +310,20 @@
   }
 
   async function supprimerSelection() {
-    if (!library || jeuxSelectionnes.size === 0) return;
-    const n = jeuxSelectionnes.size;
+    if (!library || !platformId || library.platformId !== platformId || jeuxSelectionnes.size === 0) return;
+    const cible = platformId;
+    const ids = library.jeux.filter(j => jeuxSelectionnes.has(j.id)).map(j => j.id);
+    const n = ids.length;
+    if (!n) return;
     const confirme = await confirmer(config.langue === "en" ? `Delete ${n} selected game${n > 1 ? "s" : ""} from the library?` : `Supprimer ${n} jeu${n > 1 ? "x" : ""} sélectionné${n > 1 ? "s" : ""} de la bibliothèque ?`);
-    if (!confirme) return;
-    onLibraryChange(supprimerPlusieursJeux(library, [...jeuxSelectionnes]));
-    jeuxSelectionnes = new Set();
-    modeSelection = false;
-    afficherMessageImport(config.langue === "en" ? `${n} game${n > 1 ? "s" : ""} deleted.` : `${n} jeu${n > 1 ? "x" : ""} supprimé${n > 1 ? "s" : ""}.`);
+    if (!confirme || !library || platformId !== cible || library.platformId !== cible) return;
+    const approved = new Set(ids);
+    const count = library.jeux.reduce((sum, j) => sum + Number(approved.has(j.id)), 0);
+    if (!count) return;
+    onLibraryChange(supprimerPlusieursJeux(library, ids));
+    jeuxSelectionnes = new Set([...jeuxSelectionnes].filter(id => !approved.has(id)));
+    if (!jeuxSelectionnes.size) modeSelection = false;
+    afficherMessageImport(config.langue === "en" ? `${count} game${count > 1 ? "s" : ""} deleted.` : `${count} jeu${count > 1 ? "x" : ""} supprimé${count > 1 ? "s" : ""}.`);
   }
 
 
@@ -382,7 +407,8 @@
   <div class="barre glass">
     <div class="recherche">
       <Search size={16} strokeWidth={2.2} color="var(--studio-muted,var(--muted))" />
-      <input type="text" placeholder={tr(config.langue, "Rechercher un jeu…", "Search for a game…")} bind:value={recherche} />
+      <input type="text" aria-label={tr(config.langue, "Rechercher un jeu", "Search for a game")} placeholder={tr(config.langue, "Rechercher un jeu…", "Search for a game…")} bind:this={searchInput} bind:value={recherche} />
+      {#if recherche}<button class="library-clear" type="button" aria-label={tr(config.langue, "Effacer la recherche", "Clear search")} onclick={clearSearch}><X size={16} aria-hidden="true" /></button>{/if}
     </div>
     <div class="ajout">
       <input type="text" placeholder={tr(config.langue, "Nom du jeu", "Game name")} bind:value={nouveauNom} onkeydown={(e) => e.key === "Enter" && ajouter()} />
@@ -407,11 +433,11 @@
       </button>
       {#if importerOuvert}
         <div id="gd-import-sources" class="menu-catalogue menu-import-unifie" role="group" aria-label={tr(config.langue, "Sources d'import", "Import sources")}>
+          <button onclick={() => { importTarget = platformId; importListeOuvert = true; importerOuvert = false; }}><Upload size={15}/>{tr(config.langue, "Fichier TXT / CSV", "TXT / CSV file")}</button>
           <button class="menu-import-important" onclick={() => { catalogueInclusOuvert = true; importerOuvert = false; }}>
             <LibraryBig size={16}/>
             <span><strong>{tr(config.langue, "Listes fournies", "Included game lists")}</strong><small>PC · Switch 1 · Switch 2</small></span>
           </button>
-          <button onclick={() => { importTarget = platformId; importListeOuvert = true; importerOuvert = false; }}><Upload size={15}/>{tr(config.langue, "Fichier TXT / CSV", "TXT / CSV file")}</button>
           <button onclick={() => { importTarget = platformId; steamOuvert = true; importerOuvert = false; }}><Gamepad2 size={15}/>{tr(config.langue, "Bibliothèque Steam", "Steam library")}</button>
           <button onclick={() => { void importerZip(); importerOuvert = false; }}><Download size={15}/>{tr(config.langue, "Archive GameDraw (.zip)", "GameDraw archive (.zip)")}</button>
           <p class="menu-import-note">{tr(config.langue, "Aucun ajout sans confirmation · doublons ignorés.", "Confirm before adding · duplicates skipped.")}</p>
@@ -422,7 +448,7 @@
       <Download size={16} strokeWidth={2.2} />
       {tr(config.langue, "Exporter", "Export")}
     </button>
-    <button class="btn-catalogue" class:active={modeSelection} onclick={basculerModeSelection}>
+    <button class="btn-catalogue" class:active={modeSelection} aria-pressed={modeSelection} onclick={basculerModeSelection}>
       <SquareCheck size={16} strokeWidth={2.2} />
       {tr(config.langue, "Sélectionner", "Select")}
     </button>
@@ -434,13 +460,20 @@
 
   {#if modeSelection}
     <div class="barre-selection glass">
-      <span class="compte-selection">{config.langue === "en" ? `${jeuxSelectionnes.size} / ${jeuxFiltres.length} selected` : `${jeuxSelectionnes.size} / ${jeuxFiltres.length} sélectionné(s)`}</span>
+      <div class="compte-selection" aria-live="polite">
+        <strong>{jeuxSelectionnes.size} {tr(config.langue, "sélectionné(s)", "selected")}</strong>
+        <span>{selectionVisible} / {jeuxFiltres.length} {tr(config.langue, "dans les résultats", "in results")}</span>
+        {#if selectionHorsFiltre > 0}<span class="selection-hors-filtre">{selectionHorsFiltre} {tr(config.langue, "hors filtre · inclus dans les actions", "outside filters · included in actions")}</span>{/if}
+      </div>
       <div class="actions-selection">
-        <button class="btn-selection" onclick={toutSelectionner}>
-          <SquareCheck size={14} strokeWidth={2.2} />
-          {tr(config.langue, "Tout cocher (toutes les pages)", "Select all (all pages)")}
+        <button class="btn-selection" onclick={() => { jeuxSelectionnes = addCollectionSelection(jeuxSelectionnes, pageInfo.items); }} disabled={!pageInfo.items.length}>
+          <SquareCheck size={14} strokeWidth={2.2} />{tr(config.langue, "Cocher cette page", "Select this page")}
         </button>
-        <button class="btn-selection" onclick={toutDeselectionner}>
+        <button class="btn-selection" onclick={toutSelectionner} disabled={!jeuxFiltres.length || selectionVisible === jeuxFiltres.length}>
+          <SquareCheck size={14} strokeWidth={2.2} />
+          {tr(config.langue, "Cocher tous les résultats", "Select all results")}
+        </button>
+        <button class="btn-selection" onclick={toutDeselectionner} disabled={!jeuxSelectionnes.size}>
           <Square size={14} strokeWidth={2.2} />
           {tr(config.langue, "Tout décocher", "Deselect all")}
         </button>
@@ -464,11 +497,11 @@
 
   {#if library && library.jeux.length > 0}
     <div class="onglets-statut">
-      <button class="onglet-statut" class:active={filtreStatut === "Tous"} onclick={() => (filtreStatut = "Tous")}>
+      <button class="onglet-statut" class:active={filtreStatut === "Tous"} aria-pressed={filtreStatut === "Tous"} onclick={() => (filtreStatut = "Tous")}>
         {tr(config.langue, "Tous", "All")}
       </button>
       {#each config.statuts.filter((s) => s.visible) as s}
-        <button class="onglet-statut" class:active={filtreStatut === s.id} onclick={() => (filtreStatut = s.id)}>
+        <button class="onglet-statut" class:active={filtreStatut === s.id} aria-pressed={filtreStatut === s.id} onclick={() => (filtreStatut = s.id)}>
           <span class="point-statut" style="background: {s.couleur}"></span>
           {labelStatut(config.langue, s.id, s.label, s.integre)}
         </button>
@@ -477,26 +510,32 @@
   {/if}
 
   {#if !library || library.jeux.length === 0}
-    <div class="accueil-vide glass">
-      <Gamepad2 size={32} strokeWidth={1.8} color="var(--studio-muted,var(--muted))" />
-      <p class="titre-vide">{tr(config.langue, "Bibliothèque vide", "Empty library")}</p>
-      <p class="sous-titre-vide">
+    <div class="accueil-vide glass gd-empty-state">
+      <span class="gd-empty-emblem" aria-hidden="true"><Gamepad2 size={28} strokeWidth={1.8} /></span>
+      <p class="gd-empty-title">{tr(config.langue, "Bibliothèque vide", "Empty library")}</p>
+      <p class="gd-empty-copy">
         {tr(config.langue, "Ajoute un jeu ci-dessus ou passe par Importer des jeux → Listes fournies pour choisir une liste avant de confirmer.", "Add a game above or use Import games → Included game lists to choose a list and confirm.")}
       </p>
-      <button class="btn-catalogue" onclick={() => (catalogueInclusOuvert = true)}>
+      <button type="button" class="gd-empty-action" onclick={() => (catalogueInclusOuvert = true)}>
         <LibraryBig size={16} />
         {tr(config.langue, "Importer les listes de jeux fournies", "Import included game lists")}
       </button>
     </div>
   {:else if jeuxFiltres.length === 0}
-    <p class="aucun-resultat">
-      {#if recherche.trim()}
-        {config.langue === "en" ? `No game matches “${recherche}”.` : `Aucun jeu ne correspond à « ${recherche} ».`}
-      {:else}
-        {tr(config.langue, "Aucun jeu avec ce statut pour l’instant.", "No game with this status yet.")}
-      {/if}
-    </p>
+    <div class="glass gd-empty-state">
+      <span class="gd-empty-emblem" aria-hidden="true"><Search size={26} strokeWidth={1.8} /></span>
+      <p class="gd-empty-title" role="status">{tr(config.langue, "Aucun résultat", "No results")}</p>
+      <p class="gd-empty-copy">
+        {#if recherche.trim()}
+          {config.langue === "en" ? `No game matches “${recherche}”.` : `Aucun jeu ne correspond à « ${recherche} ».`}
+        {:else}
+          {tr(config.langue, "Aucun jeu avec ce statut pour l’instant.", "No game with this status yet.")}
+        {/if}
+      </p>
+      <button type="button" class="gd-empty-action" onclick={() => { recherche = ""; filtreStatut = "Tous"; }}><RotateCcw size={16} aria-hidden="true" />{tr(config.langue, "Réinitialiser les filtres", "Reset filters")}</button>
+    </div>
   {:else}
+    <CollectionOrder langue={config.langue} value={sortOrder} total={jeuxFiltres.length} onChange={onSortChange} />
     {#if pageInfo.pages > 1}
       <div bind:this={pageAnchor}><LibraryPager info={pageInfo} langue={config.langue} onPage={goPage} /></div>
     {/if}
@@ -542,7 +581,7 @@
         </button>
       {/each}
     </div>
-    {#if pageInfo.pages > 1}<LibraryPager info={pageInfo} langue={config.langue} onPage={(i) => goPage(i, true)} />{/if}
+    {#if pageInfo.pages > 1}<LibraryPager info={pageInfo} langue={config.langue} bottom onPage={(i) => goPage(i, true)} />{/if}
   {/if}
 </section>
 
@@ -560,7 +599,7 @@
 {/if}
 
 {#if catalogueInclusOuvert}
-  <CatalogueInclusDialog {config} onImport={onImporterPacksInclus} onClose={() => (catalogueInclusOuvert = false)} />
+  <CatalogueInclusDialog {config} onImport={onImporterPacksInclus} onClose={() => (catalogueInclusOuvert = false)} onSwitchToList={() => { catalogueInclusOuvert = false; importTarget = platformId; importListeOuvert = true; }} />
 {/if}
 
 {#if rawgAjoutOuvert}
@@ -604,7 +643,7 @@
   }
   .chip-plateforme {
     background: color-mix(in srgb, var(--input) 80%, transparent);
-    color: var(--muted);
+    color: var(--studio-muted,var(--muted));
     border: 1px solid var(--border);
     font-family: var(--font-display);
     font-weight: 600;
@@ -634,7 +673,7 @@
     align-items: center;
     gap: 5px;
     background: transparent;
-    color: var(--muted);
+    color: var(--studio-muted,var(--muted));
     border: 1px solid var(--border);
     font-family: var(--font-body);
     font-size: 0.78rem;
@@ -682,6 +721,7 @@
     box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 20%, transparent);
   }
   .recherche input {
+    flex:1;
     min-width:0;
     background: transparent;
     border: none;
@@ -690,6 +730,11 @@
     font-size: 0.85rem;
     width: 100%;
   }
+
+  .library-clear { display:grid; place-items:center; flex:none; width:30px; height:30px; border:1px solid var(--border); border-radius:6px; background:var(--card); color:var(--text); cursor:pointer; }
+  .library-clear:hover { border-color:var(--accent); }
+  .library-clear:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+  @media (forced-colors:active) { .recherche,.library-clear { border-color:ButtonText; } .recherche:focus-within,.library-clear:focus-visible { outline:2px solid Highlight; outline-offset:2px; } }
 
   .ajout {
     display: flex;
@@ -779,7 +824,7 @@
     border-radius: var(--radius);
     box-shadow: 0 8px 30px rgba(0, 0, 0, 0.35);
   }
-  .menu-import-unifie { width:min(300px, calc(100vw - 30px)); min-width:0; max-width:calc(100vw - 30px); padding:9px; gap:5px; background:linear-gradient(145deg,var(--studio-top,var(--card)),var(--studio-bottom,var(--card))); box-shadow:inset 0 1px color-mix(in srgb,var(--text) 12%,transparent),0 10px 24px var(--studio-shadow); }
+  .menu-import-unifie { max-height: min(360px, 42dvh); overflow-y:auto; overscroll-behavior:contain; width:min(300px, calc(100vw - 30px)); min-width:0; max-width:calc(100vw - 30px); padding:9px; gap:5px; background:linear-gradient(145deg,var(--studio-top,var(--card)),var(--studio-bottom,var(--card))); box-shadow:inset 0 1px color-mix(in srgb,var(--text) 12%,transparent),0 10px 24px var(--studio-shadow); }
   .menu-import-unifie button { display:flex; align-items:center; gap:10px; min-height:40px; transition:background-color 140ms,border-color 140ms; overflow-wrap:anywhere; }
   .menu-import-unifie button:focus-visible { outline:2px solid var(--studio-outline,var(--accent)); outline-offset:-2px; }
   .menu-import-unifie button svg { flex-shrink:0; }
@@ -802,39 +847,17 @@
     background: color-mix(in srgb, var(--accent) 18%, transparent);
   }
 
-  .accueil-vide {
-    padding: var(--space-5);
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    text-align: center;
-    gap: 6px;
-  }
-  .titre-vide {
-    font-family: var(--font-display);
-    font-weight: 700;
-    font-size: 1.1rem;
-    color: var(--text);
-    margin: var(--space-2) 0 0;
-  }
-  .sous-titre-vide {
-    color: var(--studio-muted,var(--muted));
-    font-size: 0.85rem;
-    margin: 0;
-    max-width: 36ch;
-  }
-
-  .aucun-resultat {
-    color: var(--muted);
-    text-align: center;
-    font-size: 0.9rem;
-  }
-
-
   .grille {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(min(100%, 120px), 1fr));
     gap: var(--space-2);
+  }
+
+  @media (min-width: 1100px) {
+    .grille { grid-template-columns: repeat(auto-fill, minmax(min(100%, 150px), 1fr)); }
+  }
+  @media (min-width: 1600px) {
+    .grille { grid-template-columns: repeat(auto-fill, minmax(min(100%, 180px), 1fr)); }
   }
 
   .carte-jeu {
@@ -847,8 +870,8 @@
     cursor: pointer;
     border-radius: 12px;
     border: 1px solid var(--border);
-    background: linear-gradient(155deg, var(--studio-top, var(--card)), var(--studio-bottom, var(--card)));
-    box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 14%, transparent), inset 0 -2px 0 color-mix(in srgb, var(--border) 28%, transparent), 0 2px 4px var(--studio-shadow, transparent), 0 5px 12px var(--studio-shadow, transparent);
+    background: var(--gd-material-panel, linear-gradient(155deg, var(--studio-top, var(--card)), var(--studio-bottom, var(--card))));
+    box-shadow: var(--gd-material-depth, inset 0 1px 0 color-mix(in srgb, var(--text) 14%, transparent), inset 0 -2px 0 color-mix(in srgb, var(--border) 28%, transparent), 0 2px 4px var(--studio-shadow, transparent), 0 5px 12px var(--studio-shadow, transparent));
     transition: transform 160ms var(--ui-ease), border-color 160ms ease;
   }
   @media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) and (forced-colors: none) {
@@ -949,9 +972,12 @@
     gap: var(--space-2);
   }
   .compte-selection {
+    display:grid; gap:3px; min-width:0; overflow-wrap:anywhere;
     color: var(--studio-muted,var(--muted));
     font-size: 0.85rem;
   }
+  .compte-selection strong { color:var(--studio-text,var(--text)); }
+  .selection-hors-filtre { color:var(--studio-ink,var(--accent)); font-weight:600; }
   .actions-selection {
     display: flex;
     flex-wrap: wrap;
@@ -965,7 +991,8 @@
     color: var(--text);
     border: 1px solid var(--border);
     border-radius: var(--radius-sm);
-    padding: 5px 10px;
+    padding: 7px 10px;
+    min-height:36px;
     font-family: var(--font-body);
     font-size: 0.8rem;
     cursor: pointer;
@@ -974,7 +1001,7 @@
     border-color: color-mix(in srgb, var(--accent) 50%, var(--border));
   }
   .btn-selection.danger {
-    color: var(--danger);
+    color: var(--studio-danger-ink,var(--danger));
     border-color: color-mix(in srgb, var(--danger) 50%, var(--border));
   }
   .btn-selection.danger:hover:not(:disabled) {
@@ -1005,7 +1032,7 @@
 
   /* T8S — native tag modal, no backdrop blur. */
   .tags-dialog::backdrop { background:rgba(8,9,18,.80); }
-  .tags-dialog { position:fixed; inset:0; margin:auto; box-sizing:border-box; width:min(420px,calc(100vw - 36px)); max-width:none; max-height:calc(100dvh - 36px); overflow-y:auto; overscroll-behavior:contain; overflow-wrap:anywhere; padding:22px; border-radius:16px; background:linear-gradient(155deg,var(--studio-top,var(--card)),var(--studio-bottom,var(--card))); color:var(--studio-text,var(--text)); border:1px solid var(--studio-outline,var(--border)); box-shadow:inset 0 1px color-mix(in srgb,var(--text) 14%,transparent),0 12px 28px var(--studio-shadow,#0002),0 25px 70px rgba(0,0,0,.45); }
+  .tags-dialog { position:fixed; inset:0; margin:auto; box-sizing:border-box; width:min(420px,calc(100vw - 36px)); max-width:none; max-height:calc(100dvh - 36px); overflow-y:auto; overscroll-behavior:contain; overflow-wrap:anywhere; padding:22px; border-radius:16px; background:var(--gd-material-panel,linear-gradient(155deg,var(--studio-top,var(--card)),var(--studio-bottom,var(--card)))); color:var(--studio-text,var(--text)); border:1px solid var(--studio-outline,var(--border)); box-shadow:inset 0 1px color-mix(in srgb,var(--text) 14%,transparent),0 12px 28px var(--studio-shadow,#0002),0 25px 70px rgba(0,0,0,.45); }
   .tags-form { display:flex; flex-direction:column; gap:12px; min-width:0; }
   .tags-dialog-titre { display:flex; align-items:center; gap:8px; font-family:var(--font-display); font-size:1.1rem; }
   .tags-emblem { display:grid; place-items:center; flex:0 0 34px; height:34px; border-radius:10px; border:1px solid var(--studio-outline,var(--border)); color:var(--studio-ink,var(--accent)); background:linear-gradient(145deg,var(--studio-top,var(--card)),var(--studio-bottom,var(--card))); box-shadow:inset 0 1px color-mix(in srgb,var(--text) 14%,transparent); }
@@ -1032,7 +1059,6 @@
   @media (max-width:640px) {
     .recherche,.ajout,.catalogue-wrap--import { grid-column:1/-1; }
     .ajout input { flex:1 1 100%; }
-    .accueil-vide .btn-catalogue { white-space:normal; max-width:100%; overflow-wrap:anywhere; }
     .barre > .btn-catalogue { grid-column:span 3; }
     .catalogue-wrap--import { justify-self:stretch; }
     .catalogue-wrap--import .menu-import-unifie { width:min(300px,100%); max-width:100%; }
