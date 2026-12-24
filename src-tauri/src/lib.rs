@@ -15,6 +15,11 @@ mod windows_notifications;
 mod performance_monitor;
 mod christmas_desktop;
 mod windows_startup;
+mod window_close_bridge;
+#[cfg(windows)]
+mod window_placement;
+#[cfg(windows)]
+mod windows_instance_activation;
 
 use data::{AppConfig, Badges, DrawSession, GameLibrary, Historique, Platform};
 use std::path::PathBuf;
@@ -926,6 +931,18 @@ async fn inspect_library_recovery(app: AppHandle) -> Result<recovery_center::Rep
     }).await.map_err(|e| e.to_string())?
 }
 
+// Diagnostic local : aucun log disque, aucune extraction, aucun scellement.
+#[tauri::command]
+async fn inspect_backup(app: AppHandle, source_path: String, password: Option<String>) -> Result<backup_restore::BackupInspection, String> {
+    let operation = exclusive_data_operation(&app)?;
+    let root = data_dir(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let _operation = operation;
+        let report = backup_restore::inspect_backup(std::path::Path::new(&source_path), password.as_deref())?;
+        Ok(report.compare_with_profile(&root))
+    }).await.map_err(|_| "Diagnostic de sauvegarde interrompu".to_string())?
+}
+
 #[tauri::command]
 async fn export_backup(app: AppHandle, dest_path: String, password: Option<String>) -> Result<(), String> {
     let operation = exclusive_data_operation(&app)?;
@@ -987,6 +1004,13 @@ fn quitter_apres_restauration(app: AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+/// A renderer acknowledges readiness only after its close listener is installed.
+#[tauri::command]
+fn register_close_listener(window: tauri::WebviewWindow) -> Result<bool, String> {
+    if window.label() != "main" { return Err("Fenêtre principale requise.".into()); }
+    window.app_handle().state::<window_close_bridge::CloseBridge>().register()
+}
+
 /// Only renderer-authorized close requests reach this command. No executable
 /// is launched; the same native gate protects writes and recovery journals.
 #[tauri::command]
@@ -1001,6 +1025,10 @@ fn finish_window_close(app: AppHandle, quit: bool) -> Result<(), String> {
         return Ok(());
     }
     let guard = exclusive_data_operation(&app)?;
+    #[cfg(windows)]
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = logged(&app, "window-placement-save", window_placement::save(&app, &window));
+    }
     if !quit && app.tray_by_id(ID_TRAY_GAMEDRAW).is_some() {
         let window = app.get_webview_window("main").ok_or("Fenêtre principale indisponible.")?;
         return window.hide().map_err(|e| e.to_string());
@@ -1008,6 +1036,49 @@ fn finish_window_close(app: AppHandle, quit: bool) -> Result<(), String> {
     guard.seal()?;
     app.exit(0);
     Ok(())
+}
+
+// Opening from the tray must also restore a window minimized by Windows.
+// Keep the existing renderer close guard authoritative for Quit.
+fn restore_tray_window(app: &AppHandle) -> Result<(), String> {
+    let window = app.get_webview_window("main").ok_or("Fenêtre principale indisponible.")?;
+    #[cfg(windows)]
+    let _ = logged(app, "window-placement-tray-prepare", window_placement::prepare_first_tray_show(app, &window));
+    window.show().map_err(|e| e.to_string())?;
+    if window.is_minimized().map_err(|e| e.to_string())? {
+        window.unminimize().map_err(|e| e.to_string())?;
+    }
+    #[cfg(windows)]
+    let _ = logged(app, "window-placement-activate", window_placement::activate(app, &window));
+    #[cfg(windows)]
+    let _ = logged(app, "window-placement-reopen-repair", window_placement::repair_unreachable(app, &window));
+    // Windows may refuse foreground activation. The visible window remains usable.
+    let _ = logged(app, "tray-focus", window.set_focus().map_err(|e| e.to_string()));
+    Ok(())
+}
+
+// The diagnostic is read-only and exposes no monitor name, path or game data.
+#[tauri::command]
+fn window_placement_diagnostic(app: AppHandle) -> Result<serde_json::Value,String> {
+    #[cfg(windows)]
+    {
+        let window=app.get_webview_window("main").ok_or("Fenêtre principale indisponible.")?;
+        return serde_json::to_value(window_placement::diagnostic(&window)?).map_err(|e|e.to_string());
+    }
+    #[cfg(not(windows))]
+    { let _=app; Ok(serde_json::Value::Null) }
+}
+#[tauri::command]
+fn recenter_main_window(app:AppHandle)->Result<bool,String> {
+    #[cfg(windows)]
+    {
+        let status=app.state::<persistence_guard::OperationGate>().status()?;
+        if status.sealed || status.exclusive {return Err("Opération exclusive en cours.".into());}
+        let window=app.get_webview_window("main").ok_or("Fenêtre principale indisponible.")?;
+        return window_placement::recenter(&app,&window);
+    }
+    #[cfg(not(windows))]
+    { let _=app; Ok(false) }
 }
 
 fn persistence_guard_startup_message(message: &str) {
@@ -1031,14 +1102,32 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             let root = data_dir(app.handle())?;
-            let lease = persistence_guard::InstanceLease::acquire(&root).map_err(|e| {
-                let message = format!("GameDraw : impossible de verrouiller les données. Ferme les autres instances (y compris la barre système) et vérifie les droits.\n{e}");
-                persistence_guard_startup_message(&message);
-                std::io::Error::new(e.kind(), message)
-            })?;
+            let lease = match persistence_guard::InstanceLease::acquire(&root) {
+                Ok(lease) => lease,
+                Err(e) => {
+                    #[cfg(windows)]
+                    if windows_instance_activation::is_contention(&e) {
+                        // A scheduled tray launch must not unexpectedly bring the app forward.
+                        if windows_startup::tray_requested() { std::process::exit(0); }
+                        match windows_instance_activation::signal(&root) {
+                            Ok(()) => std::process::exit(0), // no lease acquired; no profile writes
+                            Err(wake_error) => eprintln!("[instance-wake] {wake_error}"),
+                        }
+                    }
+                    let message = format!("GameDraw : impossible de verrouiller les données. Ferme les autres instances (y compris la barre système) et vérifie les droits.\n{e}");
+                    persistence_guard_startup_message(&message);
+                    return Err(Box::<dyn std::error::Error>::from(std::io::Error::new(e.kind(), message)));
+                }
+            };
+            #[cfg(windows)]
+            let activation = match windows_instance_activation::Activation::create(&root) {
+                Ok(value) => Some(value),
+                Err(e) => { eprintln!("[instance-wake] création : {e}"); None }
+            };
             app.manage(lease);
             app.manage(persistence_guard::OperationGate::default());
             app.manage(persistence_guard::CompositeLease::default());
+            app.manage(window_close_bridge::CloseBridge::default());
             // Restaure le dossier précédent si une interruption a eu lieu
             // entre les deux renames de l'import. Aucun écrasement de données.
             if let Ok(dir) = app.handle().path().app_data_dir() {
@@ -1105,6 +1194,7 @@ pub fn run() {
                 }
             }
 
+            let mut tray_ready = false;
             if config.reduire_barre_systeme {
                 use tauri::{
                     menu::{MenuBuilder, MenuItemBuilder},
@@ -1119,26 +1209,32 @@ pub fn run() {
                     .or_else(|| app.default_window_icon().cloned())
                 {
                     let tray_result: tauri::Result<()> = (|| {
-                    let ouvrir = MenuItemBuilder::with_id("ouvrir", "Ouvrir").build(app)?;
-                    let quitter = MenuItemBuilder::with_id("quitter", "Quitter").build(app)?;
+                    let (open_label, quit_label) = if config.langue == "en" { ("Open", "Quit") } else { ("Ouvrir", "Quitter") };
+                    let ouvrir = MenuItemBuilder::with_id("ouvrir", open_label).build(app)?;
+                    let quitter = MenuItemBuilder::with_id("quitter", quit_label).build(app)?;
                     let menu = MenuBuilder::new(app).items(&[&ouvrir, &quitter]).build()?;
 
                     TrayIconBuilder::with_id(ID_TRAY_GAMEDRAW)
                         .icon(icone)
                         .menu(&menu)
+                        .show_menu_on_left_click(false)
                         .tooltip("GameDraw")
                         .on_menu_event(|app, event| match event.id().as_ref() {
                             "ouvrir" => {
-                                if let Some(w) = app.get_webview_window("main") {
-                                    let _ = w.show();
-                                    let _ = w.set_focus();
+                                if let Err(e) = logged(app, "tray-open", restore_tray_window(app)) {
+                                    persistence_guard_startup_message(&format!("Ouverture impossible : {e}"));
                                 }
                             }
                             "quitter" => {
                                 // The renderer also owns pending writes not yet submitted to Rust.
-                                if let Some(w) = app.get_webview_window("main") {
-                                    let _ = w.show();
-                                    let _ = w.set_focus();
+                                if let Err(e) = logged(app, "tray-quit", restore_tray_window(app)) {
+                                    persistence_guard_startup_message(&format!("Fermeture impossible : {e}"));
+                                    return;
+                                }
+                                match app.state::<window_close_bridge::CloseBridge>().can_emit() {
+                                    Ok(true) => {},
+                                    Ok(false) => return,
+                                    Err(e) => { persistence_guard_startup_message(&e); return; }
                                 }
                                 if let Err(e) = app.emit("gamedraw:close-request", true) {
                                     persistence_guard_startup_message(&format!("Fermeture impossible : {e}"));
@@ -1154,9 +1250,8 @@ pub fn run() {
                             } = event
                             {
                                 let app = tray.app_handle();
-                                if let Some(w) = app.get_webview_window("main") {
-                                    let _ = w.show();
-                                    let _ = w.set_focus();
+                                if let Err(e) = logged(app, "tray-open", restore_tray_window(app)) {
+                                    persistence_guard_startup_message(&format!("Ouverture impossible : {e}"));
                                 }
                             }
                         })
@@ -1165,6 +1260,8 @@ pub fn run() {
                     })();
                     if let Err(e) = tray_result {
                         let _ = data::append_error_log(&dir, &format!("[setup] barre système indisponible : {e}"));
+                    } else {
+                        tray_ready = true;
                     }
                 } else {
                     let _ = data::append_error_log(
@@ -1174,12 +1271,61 @@ pub fn run() {
                 }
             }
 
+            #[cfg(windows)]
+            {
+                let mut placement_plan = None;
+                if let Some(window) = app.get_webview_window("main") {
+                    match window_placement::restore(app.handle(), &window) {
+                        Ok(plan) => placement_plan = plan,
+                        Err(e) => {
+                            let _ = data::append_error_log(&dir, &format!("[setup] position fenêtre : {e}"));
+                            let _ = window.center();
+                        }
+                    }
+                }
+                window_placement::initialize(app.handle(), placement_plan);
+            }
+            // Main window is created hidden to avoid flashing on the wrong screen.
+            // Always show it after placement unless an explicit tray launch has a working icon.
+            if windows_startup::tray_requested() && tray_ready && app.tray_by_id(ID_TRAY_GAMEDRAW).is_some() {
+                if let Some(window) = app.get_webview_window("main") {
+                    if let Err(e) = window.hide() {
+                        let _ = data::append_error_log(&dir, &format!("[setup] démarrage tray impossible : {e}"));
+                        window.show()?;
+                        #[cfg(windows)]
+                        let _ = logged(app.handle(), "window-placement-activate", window_placement::activate(app.handle(), &window));
+                    }
+                }
+            } else if let Some(window) = app.get_webview_window("main") {
+                window.show()?;
+                #[cfg(windows)]
+                let _ = logged(app.handle(), "window-placement-activate", window_placement::activate(app.handle(), &window));
+            }
+            #[cfg(windows)]
+            if let Some(activation) = activation {
+                if let Err(e) = activation.listen(app.handle().clone()) { eprintln!("[instance-wake] écoute : {e}"); }
+            }
             Ok(())
         })
         .on_window_event(|window, event| {
             if window.label() == "main" {
+                #[cfg(windows)]
+                if matches!(event, WindowEvent::Moved(_) | WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } | WindowEvent::Focused(false)) {
+                    if let Some(main) = window.app_handle().get_webview_window("main") {
+                        let force = matches!(event, WindowEvent::Focused(false));
+                        if let Err(e) = window_placement::observe(window.app_handle(), &main, force) {
+                            // Avoid log amplification during a drag; close still reports errors.
+                            if force { eprintln!("[window-placement] {e}"); }
+                        }
+                    }
+                }
                 if let WindowEvent::CloseRequested { api, .. } = event {
                     api.prevent_close();
+                    match window.app_handle().state::<window_close_bridge::CloseBridge>().can_emit() {
+                        Ok(true) => {},
+                        Ok(false) => return,
+                        Err(e) => { persistence_guard_startup_message(&e); return; }
+                    }
                     if let Err(e) = window.app_handle().emit("gamedraw:close-request", false) {
                         persistence_guard_startup_message(&format!("Fermeture impossible : {e}"));
                     }
@@ -1188,6 +1334,9 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             finish_window_close,
+            register_close_listener,
+            window_placement_diagnostic,
+            recenter_main_window,
             windows_notifications::windows_notification_status,
             windows_notifications::windows_notification_policy,
             windows_notifications::windows_notification_open_settings,
@@ -1235,6 +1384,7 @@ pub fn run() {
             import_library_zip,
             effacer_toutes_donnees,
             inspect_library_recovery,
+            inspect_backup,
             export_backup,
             import_backup,
             can_resume_after_restore_error,
@@ -1245,6 +1395,7 @@ pub fn run() {
             steamgriddb_games,
             steamgriddb_artworks,
             steamgriddb_public::steamgriddb_public_grid_image,
+            steamgriddb_public::steamgriddb_opened_grid_page,
         ])
         .run(tauri::generate_context!())
         .expect("erreur au lancement de GameDraw");

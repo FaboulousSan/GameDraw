@@ -56,3 +56,11 @@ export function steamGridArtworkLink(value: unknown): string | null {
   const id = steamGridArtworkId(value);
   return id ? `https://www.steamgriddb.com/grid/${id}` : null;
 }
+
+/** Honor an enabled explicit entry; otherwise prefer Steam, then IGDB, then SGDB.
+ * null means only local/manual import is available. No key or config mutation. */
+export type ArtworkSearchProvider = "steam" | "steamgriddb" | "igdb";
+export function chooseArtworkProvider(enabled: Record<ArtworkSearchProvider, boolean>, requested?: ArtworkSearchProvider): ArtworkSearchProvider | null {
+  if (requested && enabled[requested] === true) return requested;
+  return (["steam", "igdb", "steamgriddb"] as const).find(provider => enabled[provider] === true) ?? null;
+}

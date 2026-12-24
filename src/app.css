@@ -201,15 +201,15 @@ button.gd-glossy-primary:disabled { --gd-glossy-background: var(--studio-bottom,
 .gd-dropdown-menu { position:absolute; top:calc(100% + 6px); z-index:40; box-sizing:border-box; overflow-y:auto; overscroll-behavior:contain; padding:6px; border:1px solid color-mix(in srgb,var(--accent) 28%,var(--border)); border-radius:var(--radius); background:var(--gd-material-panel,linear-gradient(145deg,var(--studio-top,var(--card)),var(--studio-bottom,var(--card)))); color:var(--studio-text,var(--text)); box-shadow:var(--gd-material-depth,inset 0 1px color-mix(in srgb,var(--text) 15%,transparent),0 10px 24px var(--studio-shadow,#0004)); }
 .gd-dropdown-menu[hidden] { display:none !important; }
 .gd-dropdown-menu[data-direction="up"] { top:auto; bottom:calc(100% + 6px); }
-.gd-dropdown-menu:not([hidden]) { animation:gd-dropdown-in 180ms var(--ui-ease) both; }
-.gd-dropdown-menu[data-direction="up"]:not([hidden]) { animation-name:gd-dropdown-up; }
-@keyframes gd-dropdown-in { from { opacity:0; transform:translateY(-5px); } to { opacity:1; transform:none; } }
-@keyframes gd-dropdown-up { from { opacity:0; transform:translateY(5px); } to { opacity:1; transform:none; } }
+/* P9: menu entrance is a one-shot WAAPI action; policy changes cannot replay it. */
+:root[data-gd-navigation-eco="on"] :is(.gd-dropdown-item,.gd-dropdown-chevron,.gd-dropdown-trigger) { transition:none !important; }
 .gd-dropdown-item { display:flex; align-items:center; gap:8px; width:100%; min-height:34px; padding:7px 9px; border-radius:7px; color:var(--text); background:transparent; text-align:left; font:inherit; font-size:.85rem; border:1px solid transparent; transition:background-color 140ms var(--ui-ease),border-color 140ms var(--ui-ease); }
 .gd-dropdown-item:hover:not(:disabled),.gd-dropdown-item:focus-visible { background:color-mix(in srgb,var(--accent) 12%,var(--card)); border-color:var(--studio-outline,var(--accent)); }
 .gd-dropdown-item:focus-visible { outline:2px solid var(--studio-outline,var(--accent)); outline-offset:-2px; }
-.gd-dropdown-item[aria-selected="true"] { background:color-mix(in srgb,var(--accent) 14%,var(--card)); border-color:var(--studio-outline,var(--accent)); box-shadow:inset 3px 0 var(--studio-outline,var(--accent)); font-weight:650; }
+.gd-dropdown-item[aria-selected="true"] { background:color-mix(in srgb,var(--accent) 14%,var(--card)); border-color:var(--studio-outline,var(--accent)); box-shadow:inset 3px 0 var(--studio-outline,var(--accent)); }
 .gd-dropdown-item svg { flex:none; color:var(--studio-ink,var(--accent)); }
+.gd-dropdown-check { display:grid; place-items:center; flex:0 0 16px; visibility:hidden; }
+.gd-dropdown-item[aria-selected="true"] .gd-dropdown-check { visibility:visible; }
 select.gd-native-select.gd-native-select { appearance:none; color-scheme:var(--gd-native-scheme,dark); min-height:38px; max-width:100%; min-width:0; padding:7px 29px 7px 10px; border:1px solid var(--border); border-radius:var(--radius-sm); color:var(--text); background-color:var(--input); font:inherit; font-size:.85rem; cursor:pointer; background-image:linear-gradient(45deg,transparent 50%,var(--muted) 50%),linear-gradient(135deg,var(--muted) 50%,transparent 50%); background-position:calc(100% - 13px) 50%,calc(100% - 8px) 50%; background-size:5px 5px,5px 5px; background-repeat:no-repeat; transition:border-color 150ms ease; }
 .gd-native-select:hover:not(:disabled) { border-color:var(--accent); }
 .gd-native-select option { background:var(--card); color:var(--text); }
@@ -235,14 +235,13 @@ select.gd-native-select.gd-native-select { appearance:none; color-scheme:var(--g
 .gd-range:focus-visible { outline:2px solid var(--studio-outline,var(--accent)); outline-offset:2px; border-radius:8px; }
 .gd-range:disabled { cursor:not-allowed; opacity:.65; }
 @media(prefers-reduced-motion:reduce) {
-  .gd-dropdown-menu:not([hidden]) { animation:none !important; }
   .gd-dropdown-item,.gd-dropdown-chevron,.gd-dropdown-trigger,.gd-switch,.gd-switch .pastille,.gd-switch-track,.gd-switch-thumb,.gd-native-select { transition:none !important; }
 }
 
 @media (forced-colors:active) {
-  .gd-dropdown-menu:not([hidden]) { animation:none !important; background:Canvas; color:CanvasText; border:1px solid CanvasText; box-shadow:none; }
+  .gd-dropdown-menu:not([hidden]) { background:Canvas; color:CanvasText; border:1px solid CanvasText; box-shadow:none; }
   .gd-dropdown-trigger[aria-expanded="true"] { border-color:Highlight; box-shadow:none; }
-  .gd-dropdown-item[aria-selected="true"] { border:2px solid Highlight; box-shadow:none; color:CanvasText; }
+  .gd-dropdown-item[aria-selected="true"] { border:1px solid Highlight; outline:1px solid Highlight; outline-offset:-2px; box-shadow:none; color:CanvasText; }
   .gd-dropdown-item:focus-visible { outline:2px solid Highlight; }
   .gd-dropdown-item,.gd-dropdown-trigger,.gd-dropdown-chevron { transition:none !important; }
   .gd-glossy-primary::after { animation:none !important; opacity:0 !important; }
@@ -315,7 +314,7 @@ select.gd-native-select.gd-native-select { appearance:none; color-scheme:var(--g
 .gd-import-dialog.gd-import-catalogue { width:min(580px,calc(100vw - 24px)); }
 .gd-import-dialog::backdrop { background:rgba(0,0,0,.57); }
 .gd-import-content { display:grid; gap:12px; min-width:0; padding:clamp(12px,4vw,24px); }
-.gd-import-heading { display:grid; grid-template-columns:52px minmax(0,1fr) 36px; align-items:center; gap:10px; padding:10px; border:1px solid var(--border); border-radius:14px; background:radial-gradient(ellipse at 0% 0%,color-mix(in srgb,var(--accent) 12%,transparent),transparent 80%),linear-gradient(150deg,var(--studio-top,var(--card)),var(--studio-bottom,var(--input))); }
+.gd-import-heading { display:grid; grid-template-columns:52px minmax(0,1fr) 40px; align-items:center; gap:10px; padding:10px; border:1px solid var(--border); border-radius:14px; background:radial-gradient(ellipse at 0% 0%,color-mix(in srgb,var(--accent) 12%,transparent),transparent 80%),linear-gradient(150deg,var(--studio-top,var(--card)),var(--studio-bottom,var(--input))); }
 .gd-import-heading h2 { font-family:var(--font-display); color:var(--studio-text,var(--text)); font-size:1.13rem; line-height:1.2; margin:0 0 4px; overflow-wrap:anywhere; }
 .gd-import-heading p { font-size:.77rem; color:var(--studio-muted,var(--muted)); line-height:1.4; margin:0; overflow-wrap:anywhere; }
 .gd-import-emblem { width:52px; height:52px; flex:none; display:grid; place-items:center; position:relative; border-radius:15px; border:1px solid color-mix(in srgb,var(--accent) 30%,var(--border)); color:var(--studio-ink,var(--accent)); background:linear-gradient(145deg,color-mix(in srgb,var(--accent) 12%,var(--card)),var(--input)); }
@@ -330,7 +329,7 @@ select.gd-native-select.gd-native-select { appearance:none; color-scheme:var(--g
 .gd-import-selection { border:1px solid var(--border); border-radius:10px; background:var(--input); padding:10px; display:grid; gap:7px; }
 .gd-import-meter { height:6px; border-radius:6px; background:var(--border); overflow:hidden; }
 .gd-import-meter span { display:block; height:100%; background:var(--accent); border-radius:inherit; transition:width 180ms var(--ui-ease); }
-@media (max-width:380px) { .gd-import-heading { grid-template-columns:40px minmax(0,1fr) 32px; gap:7px; padding:8px; } .gd-import-heading .gd-import-emblem { width:40px; height:40px; } .gd-import-heading .gd-import-emblem > svg:first-child { width:32px; height:32px; } .gd-import-close { width:32px; height:32px; } }
+@media (max-width:380px) { .gd-import-heading { grid-template-columns:40px minmax(0,1fr) 40px; gap:7px; padding:8px; } .gd-import-heading .gd-import-emblem { width:40px; height:40px; } .gd-import-heading .gd-import-emblem > svg:first-child { width:32px; height:32px; } .gd-import-close { width:32px; height:32px; } }
 @media (forced-colors: active) { .gd-import-dialog,.gd-import-heading,.gd-import-emblem,.gd-import-close,.gd-import-selection,.gd-import-meter { border:1px solid ButtonText; } .gd-import-meter span { background:Highlight; forced-color-adjust:none; } .gd-import-dialog :is(button,input,textarea):focus-visible { outline-color:Highlight; } }
 @media (prefers-reduced-motion: reduce), (forced-colors: active) { .gd-import-dialog *, .gd-import-dialog *::after { transition:none !important; animation:none !important; } }
 
@@ -345,6 +344,32 @@ select.gd-native-select.gd-native-select { appearance:none; color-scheme:var(--g
   :is(.toast,.gd-update-pop,.gd-updater) { --gd-material-panel:var(--gd-global-material-panel); --gd-material-depth:var(--gd-global-material-depth); --gd-card-rim:var(--gd-global-card-rim); }
   .fiche-dialog { --gd-material-panel:var(--gd-global-material-panel); --gd-material-depth:var(--gd-global-material-depth); --gd-card-rim:var(--gd-global-card-rim); }
   :is(.gd-import-dialog,.confirmation-dialog,.language-dialog,.first-update-dialog,.tags-dialog,.gd-delete-dialog,.sgdb-dialog) { --gd-material-panel:var(--gd-global-material-panel); --gd-material-depth:var(--gd-global-material-depth); --gd-card-rim:var(--gd-global-card-rim); }
+}
+
+/* M07A-P2 — consistent modal dismiss controls; no motion or new layer. */
+button.gd-dialog-close.gd-dialog-close {
+  display:grid; place-items:center; flex:none;
+  width:40px; height:40px; min-width:40px; min-height:40px;
+  padding:0; border-radius:10px; border:1px solid var(--border);
+  background:var(--input); color:var(--studio-text,var(--text));
+  box-shadow:none; transition:none;
+}
+@media (hover:hover) and (pointer:fine) {
+  button.gd-dialog-close.gd-dialog-close:hover:not(:disabled) {
+    color:var(--studio-text,var(--text)); border-color:var(--studio-outline,var(--accent));
+    background:var(--studio-top,var(--card));
+  }
+}
+button.gd-dialog-close.gd-dialog-close:focus-visible { outline:2px solid var(--studio-outline,var(--accent)); outline-offset:2px; }
+button.gd-dialog-close.gd-dialog-close:disabled { cursor:not-allowed; }
+@media (hover:none) or (pointer:coarse) {
+  button.gd-dialog-close.gd-dialog-close { width:44px; height:44px; min-width:44px; min-height:44px; }
+  .gd-import-heading { grid-template-columns:40px minmax(0,1fr) 44px; }
+}
+@media (forced-colors:active) {
+  button.gd-dialog-close.gd-dialog-close { background:ButtonFace; color:ButtonText; border-color:ButtonText; }
+  button.gd-dialog-close.gd-dialog-close:focus-visible { outline-color:Highlight; }
+  button.gd-dialog-close.gd-dialog-close:disabled { color:GrayText; border-color:GrayText; opacity:1; }
 }
 
 /* A03 — static optical materials. No blur, animation, GPU hint or additional
@@ -739,3 +764,23 @@ dialog[open] button { overflow-wrap:anywhere; }
 .gd-dropdown.iconOnly .gd-dropdown-trigger { width:36px; height:36px; min-height:36px; justify-content:center; padding:0; border:1px solid transparent; background:transparent; box-shadow:none; color:var(--studio-muted,var(--muted)); }
 .gd-dropdown.iconOnly .gd-dropdown-trigger:hover,.gd-dropdown.iconOnly .gd-dropdown-trigger[aria-expanded="true"] { color:var(--studio-ink,var(--accent)); border-color:var(--border); background:var(--input); }
 @media(forced-colors:active) { .gd-dropdown.iconOnly .gd-dropdown-trigger { border-color:ButtonText; color:ButtonText; background:ButtonFace; } }
+
+/* OLL R1 — modal header remains a native drag handle, controls stay interactive. */
+.fiche-toolbar,.sgdb-head,.gd-import-heading{cursor:move}
+.fiche-toolbar :is(button,input,a),.sgdb-head :is(button,input,a),.gd-import-heading :is(button,input,a){cursor:pointer}
+.cover-provider-alternatives > summary,.sgdb-provider-details > summary{cursor:pointer;color:var(--muted);font-size:.82rem}
+
+/* P7 — collection metadata: same marker rail and compact, wrapping labels. */
+.gd-card-meta { display:flex; flex-wrap:wrap; align-items:center; gap:4px; min-width:0; width:100%; margin-top:4px; }
+.gd-card-meta > p { margin:0; min-width:0; max-width:100%; overflow-wrap:anywhere; }
+.gd-card-meta > p > svg { flex:none; }
+.gd-card-markers { pointer-events:none; }
+.gd-card-marker { display:grid; place-items:center; width:20px; height:20px; border-radius:5px; color:#d5e5f7; }
+.gd-card-marker.favorite { color:#ff9daf; background:#442833; }
+.gd-card-marker.wanted { color:#a6d1ff; background:#233c56; }
+.gd-card-marker.complete { color:#ffdb78; background:#403721; }
+.gd-card-marker svg { flex:none; }
+@media (forced-colors:active) {
+  .gd-card-markers { background:Canvas !important; border:1px solid CanvasText; }
+  .gd-card-marker { color:CanvasText !important; background:Canvas !important; }
+}

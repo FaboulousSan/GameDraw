@@ -14,6 +14,7 @@
   let {
     platformId,
     platforms,
+    visiblePlatforms,
     library,
     historique,
     badges,
@@ -24,6 +25,7 @@
   }: {
     platformId: string | null;
     platforms: Platform[];
+    visiblePlatforms: Platform[];
     library: GameLibrary | null;
     historique: Historique;
     badges: Badges;
@@ -182,7 +184,7 @@
 
   {#if sousVue === "stats"}
     <div class="chips-plateforme">
-      {#each platforms as p}
+      {#each visiblePlatforms as p}
         <button class="chip-plateforme" class:active={p.id === platformId} aria-pressed={p.id === platformId} aria-busy={platformPending === p.id} onclick={() => selectPlatform(p.id)}>
           {p.nom}
         </button>

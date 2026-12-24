@@ -1,6 +1,20 @@
 //! Opt-in per-user Windows Run registration. Never writes on read or startup.
+const TRAY_ARG: &str = "--gamedraw-startup-tray";
+
+// Only the exact opt-in invocation may hide the initial window.
+fn is_tray_invocation(mut args: impl Iterator<Item = std::ffi::OsString>) -> bool {
+    args.next().is_some()
+        && args.next().as_deref() == Some(std::ffi::OsStr::new(TRAY_ARG))
+        && args.next().is_none()
+}
+
+pub(crate) fn tray_requested() -> bool {
+    cfg!(windows) && is_tray_invocation(std::env::args_os())
+}
+
 #[cfg(windows)]
 mod native {
+    use super::TRAY_ARG;
     use std::{ffi::c_void, ptr, sync::Mutex};
     type Hkey = isize;
     const HKCU: Hkey = 0x80000001u32 as i32 as isize;
@@ -24,11 +38,12 @@ mod native {
     impl Drop for Key { fn drop(&mut self) { unsafe { RegCloseKey(self.0); } } }
     fn wide(s: &str) -> Vec<u16> { s.encode_utf16().chain(Some(0)).collect() }
     fn error(code: i32) -> String { format!("Windows registry error ({code})") }
-    fn expected() -> Result<Vec<u16>, String> {
+    fn expected(minimized: bool) -> Result<Vec<u16>, String> {
         let exe = std::env::current_exe().map_err(|_| "Executable path unavailable".to_string())?;
         let path = exe.to_str().ok_or("Executable path is not representable")?;
         if !exe.is_absolute() || !exe.is_file() || path.contains('"') || path.contains('\0') { return Err("Invalid executable path".into()); }
-        let command = wide(&format!("\"{path}\""));
+        let base = format!("\"{path}\"");
+        let command = wide(&if minimized { format!("{base} {TRAY_ARG}") } else { base });
         if command.len() > 260 { return Err("Windows Run command exceeds 260 characters".into()); }
         Ok(command)
     }
@@ -41,7 +56,7 @@ mod native {
         };
         match code { 0 => Ok(Some(Key(out))), NOT_FOUND if !create => Ok(None), _ => Err(error(code)) }
     }
-    fn read(key: Option<&Key>, expected: &[u16]) -> Result<String, String> {
+    fn read(key: Option<&Key>, expected: &[u16], tray_expected: &[u16]) -> Result<String, String> {
         let Some(key) = key else { return Ok("disabled".into()); };
         let mut kind = 0;
         let mut data = vec![0u16; 32768];
@@ -52,15 +67,18 @@ mod native {
         if code == 234 { return Ok("stale".into()); }
         if code != 0 { return Err(error(code)); }
         if kind != REG_SZ || size % 2 != 0 || size as usize > data.len()*2 { return Ok("stale".into()); }
-        Ok(if !expected.is_empty() && &data[..size as usize/2] == expected { "enabled" } else { "stale" }.into())
+        let actual = &data[..size as usize/2];
+        Ok(if !expected.is_empty() && actual == expected { "enabled" }
+            else if !tray_expected.is_empty() && actual == tray_expected { "enabled-tray" }
+            else { "stale" }.into())
     }
     pub fn status() -> Result<String, String> {
         let _lock = LOCK.lock().map_err(|_| "Registry operation unavailable")?;
-        read(open(QUERY, false)?.as_ref(), &expected().unwrap_or_default())
+        read(open(QUERY, false)?.as_ref(), &expected(false).unwrap_or_default(), &expected(true).unwrap_or_default())
     }
-    pub fn set(enabled: bool) -> Result<String, String> {
+    pub fn set(enabled: bool, minimized: bool) -> Result<String, String> {
         let _lock = LOCK.lock().map_err(|_| "Registry operation unavailable")?;
-        let command = if enabled { expected()? } else { Vec::new() };
+        let command = if enabled { expected(minimized)? } else { Vec::new() };
         let key = open(QUERY | SET, enabled)?;
         let Some(key) = key else { return Ok("disabled".into()); };
         let name = wide(NAME);
@@ -69,8 +87,8 @@ mod native {
             else { RegDeleteValueW(key.0, name.as_ptr()) }
         };
         if code != 0 && !(code == NOT_FOUND && !enabled) { return Err(error(code)); }
-        let result = read(Some(&key), &command)?;
-        if result != (if enabled { "enabled" } else { "disabled" }) { return Err("Windows registration changed or could not be verified".into()); }
+        let result = read(Some(&key), &expected(false).unwrap_or_default(), &expected(true).unwrap_or_default())?;
+        if result != (if enabled { if minimized { "enabled-tray" } else { "enabled" } } else { "disabled" }) { return Err("Windows registration changed or could not be verified".into()); }
         Ok(result)
     }
 }
@@ -80,7 +98,24 @@ pub fn windows_startup_status() -> Result<String, String> {
     #[cfg(not(windows))] { Ok("unsupported".into()) }
 }
 #[tauri::command]
-pub fn set_windows_startup(enabled: bool) -> Result<String, String> {
-    #[cfg(windows)] { native::set(enabled) }
-    #[cfg(not(windows))] { let _ = enabled; Err("Windows only".into()) }
+pub fn set_windows_startup(enabled: bool, minimized: Option<bool>) -> Result<String, String> {
+    #[cfg(windows)] { native::set(enabled, minimized.unwrap_or(false)) }
+    #[cfg(not(windows))] { let _ = (enabled, minimized); Err("Windows only".into()) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn requested(args: &[&str]) -> bool {
+        is_tray_invocation(args.iter().map(|arg| std::ffi::OsString::from(*arg)))
+    }
+    #[test]
+    fn explicit_tray_invocation_only() {
+        assert!(requested(&["GameDraw.exe", TRAY_ARG]));
+        assert!(!requested(&["GameDraw.exe"]));
+        assert!(!requested(&["GameDraw.exe", TRAY_ARG, "extra"]));
+        assert!(!requested(&["GameDraw.exe", "--unknown"]));
+        assert!(!requested(&[TRAY_ARG]));
+        assert!(!requested(&[]));
+    }
 }

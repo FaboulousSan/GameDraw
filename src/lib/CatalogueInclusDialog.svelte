@@ -1,32 +1,38 @@
 <script lang="ts">
+  import { modalWindowDrag } from "./native-modal-drag";
   import { importModal } from "./import-modal.mjs";
   import { drawResultMotion } from "./theme-motion.mjs";
   import { BookOpen, CheckCircle2, Download, X } from "@lucide/svelte";
   import { PACKS_INCLUS, nombreDansPack, packsAImporter, type PackInclusId } from "./catalogues-complets";
   import { tr } from "./i18n";
-  import type { AppConfig } from "./types";
+  import type { AppConfig, Platform } from "./types";
+  import { availableIncludedPacks, defaultIncludedPack } from "./platform-visibility";
 
-  let { config, onClose, onImport, onSwitchToList }: {
+  let { config, platforms, platformId, onClose, onImport, onSwitchToList }: {
     config: AppConfig;
+    platforms: Platform[];
+    platformId: string | null;
     onClose: () => void;
     onSwitchToList?: () => void;
     onImport: (id: PackInclusId) => Promise<{ ajoutes: number; ignores: number }>;
   } = $props();
-  let choisi = $state<PackInclusId>("tous");
+  let choisi = $state<PackInclusId | null>(null);
   let enCours = $state(false);
   let erreur = $state<string | null>(null);
   let bilan = $state<{ ajoutes: number; ignores: number } | null>(null);
-  const disponibles = [
+  const availableIds = $derived(availableIncludedPacks(platforms));
+  const disponibles = $derived([
     ...PACKS_INCLUS.map((p) => ({ id: p.id as PackInclusId, titre: p.titre, total: p.lignes.length })),
     { id: "tous" as PackInclusId, titre: "PC + Switch 1 et 2", total: nombreDansPack("tous") },
-  ];
-  const packSelectionne = $derived(packsAImporter(choisi));
+  ].filter(pack => availableIds.includes(pack.id)));
+  const selection = $derived(choisi && availableIds.includes(choisi) ? choisi : defaultIncludedPack(availableIds, platformId));
+  const packSelectionne = $derived(selection ? packsAImporter(selection) : []);
   function fermer() { if (!enCours) onClose(); }
   async function importer() {
-    if (enCours || bilan) return;
+    if (enCours || bilan || !selection) return;
     enCours = true;
     erreur = null;
-    try { bilan = await onImport(choisi); }
+    try { bilan = await onImport(selection); }
     catch (e) { erreur = String(e); }
     finally { enCours = false; }
   }
@@ -34,13 +40,13 @@
 
 <dialog class="gd-import-dialog gd-import-catalogue" use:importModal={fermer} aria-labelledby="listes-titre" aria-busy={enCours}>
   <div class="gd-import-content">
-    <header class="gd-import-heading">
+    <header class="gd-import-heading" use:modalWindowDrag>
       <span class="gd-import-emblem"><svg viewBox="0 0 56 56" aria-hidden="true"><circle cx="28" cy="28" r="24" fill="none" stroke="currentColor" stroke-dasharray="2 5"/><path d="M28 4a24 24 0 0 1 24 24" stroke="currentColor" fill="none" stroke-width="2" stroke-linecap="round"/></svg><BookOpen size={23}/></span>
       <div>
         <h2 id="listes-titre">{tr(config.langue, "Listes de jeux fournies", "Included game lists")}</h2>
         <p>{tr(config.langue, "Importez directement les listes présentes dans le projet, même depuis l'application installée.", "Import bundled game lists directly, even from the installed app.")}</p>
       </div>
-      <button class="gd-import-close" onclick={fermer} disabled={enCours} aria-label={tr(config.langue, "Fermer", "Close")}><X size={18}/></button>
+      <button class="gd-import-close gd-dialog-close" onclick={fermer} disabled={enCours} aria-label={tr(config.langue, "Fermer", "Close")}><X size={18}/></button>
     </header>
     {#if bilan}
       <div class="bilan-liste" role="status">
@@ -53,18 +59,20 @@
       {#if onSwitchToList}<button type="button" class="secondaire-liste" disabled={enCours} onclick={onSwitchToList}>{tr(config.langue, "Importer mon fichier TXT / CSV", "Import my TXT / CSV file")}</button>{/if}
       <div class="choix-liste" role="group" aria-label={tr(config.langue, "Choisir une liste", "Choose a list")}>
         {#each disponibles as pack (pack.id)}
-          <button class:actif={choisi === pack.id} aria-pressed={choisi === pack.id} disabled={enCours} onclick={() => { if (!enCours) choisi = pack.id; }}>
+          <button class:actif={selection === pack.id} aria-pressed={selection === pack.id} disabled={enCours} onclick={() => { if (!enCours) choisi = pack.id; }}>
             <span>{pack.titre}</span><strong>{pack.total} {tr(config.langue, "jeux", "games")}</strong>
           </button>
         {/each}
       </div>
-      <p class="details-liste">{tr(config.langue, "Destination", "Destination")} : {packSelectionne.map((p) => p.plateforme === "pc" ? "PC" : "Switch").join(" + ")}. {tr(config.langue, "Les tags Switch 1 / Switch 2 sont conservés.", "Switch 1 / Switch 2 tags are preserved.")}</p>
+      {#if selection}
+      <p class="details-liste">{tr(config.langue, "Destination", "Destination")} : {packSelectionne.map((p) => p.plateforme === "pc" ? "PC" : "Switch").join(" + ")}. {#if packSelectionne.some(p => p.plateforme === "switch")}{tr(config.langue, "Les tags Switch 1 / Switch 2 sont conservés.", "Switch 1 / Switch 2 tags are preserved.")}{/if}</p>
       <div class="aperçu-liste">
         <small>{tr(config.langue, "Exemples inclus", "Included examples")}</small>
         {#each packSelectionne.flatMap((p) => p.lignes.slice(0, 3)) as ligne}
           <span>• {ligne.nom}</span>
         {/each}
       </div>
+      {:else}<p class="details-liste">{tr(config.langue, "Aucun catalogue fourni pour tes plateformes actives. Tu peux modifier Mes plateformes ou importer ton propre fichier.", "No bundled catalog for your active platforms. Change My platforms or import your own file.")}</p>{/if}
       <p class="notice-liste">{tr(config.langue, "Listes de découverte non exhaustives. Pas de téléchargement, pas de remplacement et aucun ajout automatique sans confirmation.", "Non-exhaustive starter lists. No download, no replacement, and nothing is added without confirmation.")}</p>
       {#if erreur}<p class="erreur-liste" role="alert">{erreur}</p>{/if}
     {/if}
@@ -73,7 +81,7 @@
         <button class="principal-liste gd-glossy-primary" onclick={fermer}>{tr(config.langue, "Terminer", "Done")}</button>
       {:else}
         <button class="secondaire-liste" onclick={fermer} disabled={enCours}>{tr(config.langue, "Annuler", "Cancel")}</button>
-        <button class="principal-liste gd-glossy-primary" onclick={importer} disabled={enCours}><Download size={16}/>{enCours ? tr(config.langue, "Import en cours…", "Importing…") : tr(config.langue, `Ajouter ${nombreDansPack(choisi)} jeux`, `Add ${nombreDansPack(choisi)} games`)}</button>
+        <button class="principal-liste gd-glossy-primary" onclick={importer} disabled={enCours || !selection}><Download size={16}/>{enCours ? tr(config.langue, "Import en cours…", "Importing…") : tr(config.langue, `Ajouter ${(selection ? nombreDansPack(selection) : 0)} jeux`, `Add ${(selection ? nombreDansPack(selection) : 0)} games`)}</button>
       {/if}
     </footer>
   </div>

@@ -42,6 +42,9 @@
     onSortChange,
     platformId,
     platforms,
+    visiblePlatforms,
+    platformVisibilityBusy,
+    onPlatformVisibility,
     library,
     config,
     confirmer,
@@ -57,6 +60,9 @@
     onSortChange: (value: CollectionSort) => void;
     platformId: string | null;
     platforms: Platform[];
+    visiblePlatforms: Platform[];
+    platformVisibilityBusy: boolean;
+    onPlatformVisibility: (id: string, enabled: boolean) => Promise<void>;
     library: GameLibrary | null;
     config: AppConfig;
     confirmer: (message: string) => Promise<boolean>;
@@ -396,13 +402,26 @@
   <p role="status">{tr(config.langue, "Import de la bibliothèque en cours…", "Importing library…")}</p>
 {/if}
 <section class="bibliotheque" inert={zipImportBusy} aria-busy={zipImportBusy}>
+  {#if visiblePlatforms.length > 1}
   <div class="chips-plateforme">
-    {#each platforms as p}
-      <button class="chip-plateforme" class:active={p.id === platformId} onclick={() => onPlatformChange(p.id)}>
+    {#each visiblePlatforms as p}
+      <button class="chip-plateforme" class:active={p.id === platformId} disabled={platformVisibilityBusy} onclick={() => onPlatformChange(p.id)}>
         {p.nom}
       </button>
     {/each}
   </div>
+
+  {/if}
+  <details class="platform-settings">
+    <summary>{tr(config.langue, "Mes plateformes", "My platforms")}</summary>
+    <p>{tr(config.langue, "Affiche seulement les plateformes que tu utilises. Les jeux masqués sont conservés.", "Show only the platforms you use. Hidden games are kept.")}</p>
+    <div class="platform-choices">
+      {#each platforms as p (p.id)}
+        {@const shown = visiblePlatforms.some(v => v.id === p.id)}
+        <label><input type="checkbox" checked={shown} disabled={platformVisibilityBusy || (shown && visiblePlatforms.length === 1)} onchange={(e) => { const enabled = e.currentTarget.checked; e.currentTarget.checked = shown; void onPlatformVisibility(p.id, enabled); }}/>{p.nom}</label>
+      {/each}
+    </div>
+  </details>
 
   <div class="barre glass">
     <div class="recherche">
@@ -436,7 +455,7 @@
           <button onclick={() => { importTarget = platformId; importListeOuvert = true; importerOuvert = false; }}><Upload size={15}/>{tr(config.langue, "Fichier TXT / CSV", "TXT / CSV file")}</button>
           <button class="menu-import-important" onclick={() => { catalogueInclusOuvert = true; importerOuvert = false; }}>
             <LibraryBig size={16}/>
-            <span><strong>{tr(config.langue, "Listes fournies", "Included game lists")}</strong><small>PC · Switch 1 · Switch 2</small></span>
+            <span><strong>{tr(config.langue, "Listes fournies", "Included game lists")}</strong><small>{tr(config.langue, "Catalogues facultatifs", "Optional catalogs")}</small></span>
           </button>
           <button onclick={() => { importTarget = platformId; steamOuvert = true; importerOuvert = false; }}><Gamepad2 size={15}/>{tr(config.langue, "Bibliothèque Steam", "Steam library")}</button>
           <button onclick={() => { void importerZip(); importerOuvert = false; }}><Download size={15}/>{tr(config.langue, "Archive GameDraw (.zip)", "GameDraw archive (.zip)")}</button>
@@ -539,7 +558,7 @@
     {#if pageInfo.pages > 1}
       <div bind:this={pageAnchor}><LibraryPager info={pageInfo} langue={config.langue} onPage={goPage} /></div>
     {/if}
-    <div class="grille" use:motionEntrance use:gameCardMotion>
+    <div class="grille" use:motionEntrance={config.fxPerformanceProfile === "eco" ? 0 : 200} use:gameCardMotion={config.fxPerformanceProfile !== "eco"}>
       {#each pageInfo.items as jeu (jeu.id)}
         {@const statutJeu = trouverStatut(config.statuts, jeu.statut)}
         <button
@@ -556,27 +575,29 @@
             </span>
           {/if}
           <div class="cover-mini">
-            <CoverImage path={jeu.cover} alt={jeu.nom} />
+            <CoverImage path={jeu.cover} alt={jeu.nom} finish="preference" />
             {#if jeu.envieDeFaire || jeu.coupDeCoeur || jeu.complete100}
-              <div class="badges-coeur">
-                {#if jeu.coupDeCoeur}<Heart size={13} strokeWidth={2} fill="var(--danger)" color="var(--danger)" />{/if}
-                {#if jeu.envieDeFaire}<Heart size={13} strokeWidth={2} fill="var(--accent)" color="var(--accent)" />{/if}
-                {#if jeu.complete100}<Award size={13} strokeWidth={2} fill="#EAB308" color="#EAB308" />{/if}
+              <div class="badges-coeur gd-card-markers">
+                {#if jeu.coupDeCoeur}<span class="gd-card-marker favorite" role="img" aria-label={tr(config.langue, "Coup de cœur", "Favorite")} title={tr(config.langue, "Coup de cœur", "Favorite")}><Heart size={13} strokeWidth={2} fill="currentColor" color="currentColor" aria-hidden="true" /></span>{/if}
+                {#if jeu.envieDeFaire}<span class="gd-card-marker wanted" role="img" aria-label={tr(config.langue, "Envie de faire", "Want to play")} title={tr(config.langue, "Envie de faire", "Want to play")}><Heart size={13} strokeWidth={2} fill="none" color="currentColor" aria-hidden="true" /></span>{/if}
+                {#if jeu.complete100}<span class="gd-card-marker complete" role="img" aria-label={tr(config.langue, "100 %", "100% complete")} title={tr(config.langue, "100 %", "100% complete")}><Award size={13} strokeWidth={2} fill="none" color="currentColor" aria-hidden="true" /></span>{/if}
               </div>
             {/if}
           </div>
           <div class="infos-mini">
             <p class="nom-mini" title={jeu.nom}>{jeu.nom}</p>
-            <p class="statut-mini">
+            <div class="gd-card-meta">
+              <p class="statut-mini">
               <span class="point-statut" style="background: {statutJeu.couleur}"></span>
               {labelStatut(config.langue, statutJeu.id, statutJeu.label, statutJeu.integre)}
             </p>
             {#if jeu.note > 0}
               <p class="note-mini">
                 <IconeNote size={11} strokeWidth={2} fill="var(--accent)" color="var(--accent)" />
-                {jeu.note}
+                {jeu.note}/5
               </p>
             {/if}
+            </div>
           </div>
         </button>
       {/each}
@@ -599,7 +620,7 @@
 {/if}
 
 {#if catalogueInclusOuvert}
-  <CatalogueInclusDialog {config} onImport={onImporterPacksInclus} onClose={() => (catalogueInclusOuvert = false)} onSwitchToList={() => { catalogueInclusOuvert = false; importTarget = platformId; importListeOuvert = true; }} />
+  <CatalogueInclusDialog {config} {platforms} {platformId} onImport={onImporterPacksInclus} onClose={() => (catalogueInclusOuvert = false)} onSwitchToList={() => { catalogueInclusOuvert = false; importTarget = platformId; importListeOuvert = true; }} />
 {/if}
 
 {#if rawgAjoutOuvert}
@@ -630,6 +651,14 @@
 {/if}
 
 <style>
+  .platform-settings { color:var(--text); font-size:.86rem; margin-block:0 10px; }
+  .platform-settings summary { width:fit-content; cursor:pointer; color:var(--muted); font-weight:600; padding:6px 0; }
+  .platform-settings summary:focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
+  .platform-settings p { margin:5px 0 8px; color:var(--muted); }
+  .platform-choices { display:flex; flex-wrap:wrap; gap:8px 18px; }
+  .platform-choices label { display:flex; align-items:center; gap:7px; min-height:30px; }
+  .platform-choices input { accent-color:var(--accent); }
+
   .bibliotheque {
     display: flex;
     flex-direction: column;
@@ -827,7 +856,7 @@
   .menu-import-unifie { max-height: min(360px, 42dvh); overflow-y:auto; overscroll-behavior:contain; width:min(300px, calc(100vw - 30px)); min-width:0; max-width:calc(100vw - 30px); padding:9px; gap:5px; background:linear-gradient(145deg,var(--studio-top,var(--card)),var(--studio-bottom,var(--card))); box-shadow:inset 0 1px color-mix(in srgb,var(--text) 12%,transparent),0 10px 24px var(--studio-shadow); }
   .menu-import-unifie button { display:flex; align-items:center; gap:10px; min-height:40px; transition:background-color 140ms,border-color 140ms; overflow-wrap:anywhere; }
   .menu-import-unifie button:focus-visible { outline:2px solid var(--studio-outline,var(--accent)); outline-offset:-2px; }
-  .menu-import-unifie button svg { flex-shrink:0; }
+  .menu-import-unifie button :global(svg) { flex-shrink:0; }
   .menu-import-unifie .menu-import-important { background:color-mix(in srgb,var(--accent) 13%,var(--card)); border:1px solid color-mix(in srgb,var(--accent) 26%,var(--border)); padding:11px; }
   .menu-import-unifie .menu-import-important span { display:grid; gap:3px; }
   .menu-import-unifie .menu-import-important small { font-size:.71rem; color:var(--muted); }
@@ -872,11 +901,10 @@
     border: 1px solid var(--border);
     background: var(--gd-material-panel, linear-gradient(155deg, var(--studio-top, var(--card)), var(--studio-bottom, var(--card))));
     box-shadow: var(--gd-material-depth, inset 0 1px 0 color-mix(in srgb, var(--text) 14%, transparent), inset 0 -2px 0 color-mix(in srgb, var(--border) 28%, transparent), 0 2px 4px var(--studio-shadow, transparent), 0 5px 12px var(--studio-shadow, transparent));
-    transition: transform 160ms var(--ui-ease), border-color 160ms ease;
+    transition: border-color 140ms ease;
   }
   @media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) and (forced-colors: none) {
-    .carte-jeu:hover { transform: translateY(-2px); }
-    .carte-jeu:active { transform: translateY(0); }
+    .carte-jeu:active { border-color: var(--studio-outline, var(--accent)); }
   }
   .carte-jeu:focus-visible {
     border-color: var(--studio-outline, var(--accent));
@@ -912,12 +940,13 @@
     position: absolute;
     z-index: 2;
     padding: 3px;
-    border-radius: 6px;
-    background: rgba(15, 17, 24, .82);
+    border-radius: 8px;
+    background: #141c28;
     top: 6px;
     right: 6px;
     display: flex;
     gap: 3px;
+    pointer-events: none;
   }
 
   .nom-mini {
@@ -933,6 +962,7 @@
     display: -webkit-box;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
+    line-clamp: 2;
     overflow-wrap: anywhere;
     line-height: 1.3;
     min-height: 2.6em;
@@ -1065,8 +1095,8 @@
   }
   /* T8K — inset crystal frame and satin metadata, independent of bitmap. */
   .cover-mini::after { content:""; position:absolute; inset:0; border-radius:inherit; pointer-events:none; box-shadow:inset 0 0 0 1px color-mix(in srgb, var(--studio-outline,var(--accent)) 40%,transparent), inset 0 1px 0 #ffffff26; }
-  .statut-mini { width:fit-content; max-width:100%; min-width:0; padding:3px 6px; border:1px solid var(--border); border-radius:7px; background:var(--input); color:var(--studio-text,var(--text)); line-height:1.35; }
-  .note-mini { width:fit-content; max-width:100%; padding:2px 6px; border:1px solid var(--border); border-radius:7px; background:var(--studio-top,var(--card)); color:var(--studio-ink,var(--accent)); font-variant-numeric:tabular-nums; }
+  .statut-mini { margin:0; width:fit-content; max-width:100%; min-width:0; padding:3px 6px; border:1px solid var(--border); border-radius:7px; background:var(--input); color:var(--studio-text,var(--text)); line-height:1.35; }
+  .note-mini { margin:0; width:fit-content; max-width:100%; padding:2px 6px; border:1px solid var(--border); border-radius:7px; background:var(--studio-top,var(--card)); color:var(--studio-ink,var(--accent)); font-variant-numeric:tabular-nums; }
   .note-mini :global(svg) { flex:none; color:currentColor; }
   @media (forced-colors: active) {
     .carte-jeu { border-color:ButtonText; box-shadow:none; }
@@ -1079,5 +1109,14 @@
     .carte-jeu.selectionnee:focus-visible { outline:2px solid Highlight; outline-offset:3px; }
     .case-selection { color:ButtonText; background:ButtonFace; border-color:ButtonText; }
     .case-selection.cochee { color:HighlightText; background:Highlight; border-color:Highlight; forced-color-adjust:none; }
+  }
+
+  .infos-mini { display:flex; flex:1; flex-direction:column; gap:5px; }
+  .infos-mini .gd-card-meta { margin-top:auto; justify-content:space-between; }
+  .infos-mini .note-mini { white-space:nowrap; font-variant-numeric:tabular-nums; }
+  .cover-mini { margin-bottom:9px; }
+  @media (forced-colors:none) {
+    .infos-mini .note-mini { padding:2px 5px; border-radius:6px; background:color-mix(in srgb,var(--accent) 9%,var(--card)); color:var(--studio-text,var(--text)); }
+    .carte-jeu:focus-visible .cover-mini { box-shadow:0 0 0 2px var(--studio-outline,var(--accent)); }
   }
 </style>

@@ -43,6 +43,27 @@ pub(crate) fn valid_rel(name: &str) -> Result<(PathBuf, String), String> {
     Ok((rel, normalized.join("/")))
 }
 
+const ROOT_JSON: [&str; 5] = ["config.json", "plateformes.json", "session.json", "historique.json", "badges.json"];
+
+// A nested JSON cannot establish that this is a GameDraw profile. Reject
+// directories (including implicit parents) occupying an expected file slot.
+fn profile_entry(key: &str, is_dir: bool) -> Result<bool, String> {
+    let parts: Vec<&str> = key.split('/').collect();
+    if ROOT_JSON.contains(&parts[0]) {
+        if is_dir || parts.len() != 1 { return Err("Fichier JSON de profil attendu".into()); }
+        return Ok(true);
+    }
+    if parts[0] == "jeux" {
+        if parts.len() == 1 {
+            if !is_dir { return Err("Dossier jeux attendu".into()); }
+        } else if parts[1].ends_with(".json") {
+            if is_dir || parts.len() != 2 { return Err("Fichier de bibliothèque attendu".into()); }
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 fn inspect_zip<R: Read + io::Seek>(archive: &mut zip::ZipArchive<R>) -> Result<Vec<EntryPlan>, String> {
     if archive.len() == 0 || archive.len() > MAX_ENTRIES { return Err("Archive ZIP vide ou trop de fichiers".into()); }
     let mut entries = Vec::with_capacity(archive.len());
@@ -67,6 +88,7 @@ fn inspect_zip<R: Read + io::Seek>(archive: &mut zip::ZipArchive<R>) -> Result<V
         }
         if entry.enclosed_name().is_none() { return Err(format!("Chemin hors dossier : {}", entry.name())); }
         if !explicit.insert(key.clone()) { return Err(format!("Nom dupliqué dans le ZIP : {}", entry.name())); }
+        recognized |= profile_entry(&key, is_dir)?;
         let parts: Vec<&str> = key.split('/').collect();
         for depth in 1..parts.len() {
             let parent = parts[..depth].join("/");
@@ -83,10 +105,6 @@ fn inspect_zip<R: Read + io::Seek>(archive: &mut zip::ZipArchive<R>) -> Result<V
             if entry.size() > MAX_FILE_BYTES { return Err(format!("Fichier ZIP trop gros : {}", entry.name())); }
             total = total.checked_add(entry.size()).ok_or("Taille ZIP trop importante")?;
             if total > MAX_TOTAL_BYTES { return Err("Archive décompressée trop volumineuse (4 Gio max)".into()); }
-            if parts.len() == 1 && ["config.json", "plateformes.json", "session.json", "historique.json", "badges.json"].contains(&key.as_str()) {
-                recognized = true;
-            }
-            if key.starts_with("jeux/") && key.ends_with(".json") { recognized = true; }
         }
         entries.push(EntryPlan { index: i, rel, is_dir, size: entry.size() });
     }
@@ -126,7 +144,7 @@ fn validate_json(stage: &Path) -> Result<(), String> {
     if games.exists() {
         for item in fs::read_dir(&games).map_err(|e| e.to_string())? {
             let item = item.map_err(|e| e.to_string())?;
-            if item.path().extension().is_some_and(|ext| ext == "json") {
+            if item.path().file_name().and_then(|name| name.to_str()).is_some_and(|name| name.to_ascii_lowercase().ends_with(".json")) {
                 let value: serde_json::Value = serde_json::from_reader(io::BufReader::new(File::open(item.path()).map_err(|e| e.to_string())?))
                     .map_err(|e| format!("Bibliothèque {:?} invalide : {e}", item.file_name()))?;
                 if !value.get("jeux").is_some_and(|v| v.is_array()) {
@@ -276,6 +294,256 @@ pub fn export_backup(root: &Path, destination: &Path, password: Option<&str>) ->
     result
 }
 
+/// Diagnostic autonome en lecture seule. Ne crée ni stage, ni journal de restauration.
+/// Le résultat n'est pas une autorisation de restaurer : import_backup revalide le ZIP.
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupInspection {
+    pub files: usize,
+    pub directories: usize,
+    pub bytes: u64,
+    pub json_checked: usize,
+    pub libraries: usize,
+    pub games: u64,
+    pub has_config: bool,
+    pub has_platforms: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub comparison: Option<BackupComparison>,
+    #[serde(skip)]
+    identities: Option<LibraryIdentities>,
+}
+
+// Diagnostic volontairement borné : les archives avec JSON plus volumineux
+// restent restaurables selon les règles historiques, mais ne sont pas certifiées ici.
+const INSPECTION_MAX_JSON_BYTES: u64 = 32 * 1024 * 1024;
+
+// Compare membership and selected stored fields, without retaining their raw values.
+// This optional preview must not weaken the existing ZIP inspection contract.
+const COMPARISON_MAX_GAMES: usize = 20_000;
+const COMPARISON_MAX_JSON_TOTAL: u64 = 64 * 1024 * 1024;
+#[derive(Debug, Default)]
+struct LibraryIdentities {
+    libraries: HashSet<String>,
+    games: HashSet<(String, String)>,
+    details: HashMap<(String, String), GameFieldFingerprints>,
+}
+// Fixed-size fingerprints bound memory even for very long comments. Missing,
+// null and explicit defaults are distinct: this is a stored-field comparison,
+// not an emulation of frontend migrations. No fingerprints are serialized.
+const GAME_FIELD_GROUPS: [&[&str]; 6] = [
+    &["envieDeFaire", "coupDeCoeur"],
+    &["statut", "dejaFait", "typeFin", "complete100", "defis"],
+    &["note"],
+    &["heuresJouees"],
+    &["cover", "steamAppId", "steamGridArtworkId"],
+    &["nom", "tags", "description", "commentaire"],
+];
+type GameFieldFingerprints = [[u8; 32]; 6];
+fn canonical_game_field(value: &serde_json::Value) -> serde_json::Value {
+    use serde_json::Value;
+    match value {
+        Value::Array(values) => Value::Array(values.iter().map(canonical_game_field).collect()),
+        Value::Object(map) => {
+            // Sort explicitly even when a transitive crate enables preserve_order.
+            let mut keys: Vec<_> = map.keys().collect();
+            keys.sort_unstable();
+            Value::Object(keys.into_iter().map(|key| (key.clone(), canonical_game_field(&map[key]))).collect())
+        }
+        other => other.clone(),
+    }
+}
+fn game_field_fingerprints(game: &serde_json::Value) -> Result<GameFieldFingerprints, String> {
+    use sha2::{Digest, Sha256};
+    let mut result = [[0u8; 32]; 6];
+    for (index, fields) in GAME_FIELD_GROUPS.iter().enumerate() {
+        let values: Vec<_> = fields.iter().map(|field| {
+            let value = game.get(*field);
+            (value.is_some(), value.map(canonical_game_field))
+        }).collect();
+        let bytes = serde_json::to_vec(&values).map_err(|_| "Champs non comparables".to_string())?;
+        result[index] = Sha256::digest(&bytes).into();
+    }
+    Ok(result)
+}
+#[derive(Debug, Default, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BackupFieldComparison {
+    compared_games: usize,
+    changed_games: usize,
+    unchanged_games: usize,
+    favorites: usize,
+    progress: usize,
+    ratings: usize,
+    playtime: usize,
+    cover_references: usize,
+    game_information: usize,
+}
+impl BackupFieldComparison {
+    fn add(&mut self, backup: &GameFieldFingerprints, current: &GameFieldFingerprints) {
+        self.compared_games += 1;
+        let changes: [usize; 6] = std::array::from_fn(|i| if backup[i] != current[i] { 1 } else { 0 });
+        self.favorites += changes[0]; self.progress += changes[1]; self.ratings += changes[2];
+        self.playtime += changes[3]; self.cover_references += changes[4]; self.game_information += changes[5];
+        if changes.contains(&1) { self.changed_games += 1; } else { self.unchanged_games += 1; }
+    }
+}
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupComparison {
+    current_libraries: usize,
+    current_games: usize,
+    common_libraries: usize,
+    current_only_libraries: usize,
+    backup_only_libraries: usize,
+    common_games: usize,
+    current_only_games: usize,
+    backup_only_games: usize,
+    fields: BackupFieldComparison,
+}
+impl LibraryIdentities {
+    fn add(&mut self, filename: &str, value: &serde_json::Value) -> Result<(), String> {
+        let invalid = || "Identités de bibliothèque non comparables".to_string();
+        let (platform, extension) = filename.rsplit_once('.').ok_or_else(invalid)?;
+        if !extension.eq_ignore_ascii_case("json") { return Err(invalid()); }
+        crate::cover_utils::safe_id(platform)?;
+        if value.get("platformId").and_then(|v| v.as_str()) != Some(platform) { return Err(invalid()); }
+        let games = value.get("jeux").and_then(|v| v.as_array()).ok_or_else(invalid)?;
+        if self.libraries.len() >= MAX_ENTRIES || games.len() > COMPARISON_MAX_GAMES.saturating_sub(self.games.len()) { return Err(invalid()); }
+        if !self.libraries.insert(platform.to_owned()) { return Err(invalid()); }
+        // Reject case aliases conservatively, including on Linux, instead of guessing.
+        let mut folded = HashSet::new();
+        for game in games {
+            let id = game.get("id").and_then(|v| v.as_str()).ok_or_else(invalid)?;
+            crate::cover_utils::safe_id(id)?;
+            if !folded.insert(id.to_ascii_lowercase()) || !self.games.insert((platform.to_owned(), id.to_owned())) { return Err(invalid()); }
+            self.details.insert((platform.to_owned(), id.to_owned()), game_field_fingerprints(game)?);
+        }
+        Ok(())
+    }
+    fn compare(&self, current: &Self) -> BackupComparison {
+        let common_libraries = self.libraries.intersection(&current.libraries).count();
+        let common_games = self.games.intersection(&current.games).count();
+        let mut fields = BackupFieldComparison::default();
+        for identity in self.games.intersection(&current.games) {
+            // add() constructs both indices together; failed snapshots are discarded.
+            fields.add(&self.details[identity], &current.details[identity]);
+        }
+        BackupComparison {
+            fields,
+            current_libraries: current.libraries.len(), current_games: current.games.len(),
+            common_libraries, current_only_libraries: current.libraries.len() - common_libraries,
+            backup_only_libraries: self.libraries.len() - common_libraries,
+            common_games, current_only_games: current.games.len() - common_games,
+            backup_only_games: self.games.len() - common_games,
+        }
+    }
+}
+fn current_identities(root: &Path) -> Result<LibraryIdentities, String> {
+    if !can_resume(root)? { return Err("Profil non disponible pour la comparaison".into()); }
+    let mut identities = LibraryIdentities::default();
+    let mut budget = COMPARISON_MAX_JSON_TOTAL;
+    let dir = root.join("jeux");
+    if !real_directory(&dir)? { return Ok(identities); }
+    let mut folded = HashSet::new();
+    for (index, item) in fs::read_dir(&dir).map_err(|e| e.to_string())?.enumerate() {
+        if index >= MAX_ENTRIES { return Err("Trop de fichiers de bibliothèque".into()); }
+        let path = item.map_err(|e| e.to_string())?.path();
+        let meta = fs::symlink_metadata(&path).map_err(|e| e.to_string())?;
+        reject_special(&meta)?;
+        if !meta.is_file() { return Err("Entrée de bibliothèque inattendue".into()); }
+        let filename = path.file_name().and_then(|n| n.to_str()).ok_or("Nom non UTF-8")?;
+        if !filename.to_ascii_lowercase().ends_with(".json") { continue; }
+        if !folded.insert(filename.to_ascii_lowercase()) || meta.len() > INSPECTION_MAX_JSON_BYTES || meta.len() > budget {
+            return Err("Limite ou collision de bibliothèque".into());
+        }
+        let mut file = File::open(&path).map_err(|e| e.to_string())?;
+        let before = file.metadata().map_err(|e| e.to_string())?;
+        if before.len() != meta.len() { return Err("Bibliothèque modifiée".into()); }
+        let mut raw = Vec::new();
+        (&mut file).take(meta.len() + 1).read_to_end(&mut raw).map_err(|e| e.to_string())?;
+        let after = file.metadata().map_err(|e| e.to_string())?;
+        if raw.len() as u64 != meta.len() || before.len() != after.len() || before.modified().ok() != after.modified().ok() { return Err("Bibliothèque modifiée".into()); }
+        budget -= meta.len();
+        let value = serde_json::from_slice(&raw).map_err(|_| "JSON de bibliothèque invalide")?;
+        identities.add(filename, &value)?;
+    }
+    if !can_resume(root)? { return Err("Profil en récupération".into()); }
+    Ok(identities)
+}
+impl BackupInspection {
+    // Caller holds the same exclusive native gate for both reads. No paths or IDs
+    // are serialized; a failed optional comparison leaves the ZIP check intact.
+    pub fn compare_with_profile(mut self, root: &Path) -> Self {
+        if let Some(identities) = self.identities.take() {
+            if let Ok(current) = current_identities(root) {
+                self.comparison = Some(identities.compare(&current));
+            }
+        }
+        self
+    }
+}
+
+pub fn inspect_backup(source: &Path, password: Option<&str>) -> Result<BackupInspection, String> {
+    if !source.is_absolute() { return Err("Chemin absolu de sauvegarde requis".into()); }
+    let meta = fs::symlink_metadata(source).map_err(|_| "Sauvegarde inaccessible")?;
+    reject_special(&meta)?;
+    if !meta.is_file() { return Err("Fichier de sauvegarde attendu".into()); }
+    let file = File::open(source).map_err(|_| "Ouverture de sauvegarde impossible")?;
+    let before = file.metadata().map_err(|_| "Métadonnées de sauvegarde indisponibles")?;
+    let mut archive = zip::ZipArchive::new(file).map_err(|_| "ZIP illisible")?;
+    let plan = inspect_zip(&mut archive).map_err(|_| "Structure ZIP non admissible")?;
+    let mut report = BackupInspection { files: 0, directories: 0, bytes: 0, json_checked: 0,
+        libraries: 0, games: 0, has_config: false, has_platforms: false, comparison: None, identities: Some(LibraryIdentities::default()) };
+    for item in &plan {
+        if item.is_dir { report.directories += 1; continue; }
+        let key = item.rel.to_string_lossy().replace('\\', "/").to_lowercase();
+        let library = key.starts_with("jeux/") && key.ends_with(".json") && key.split('/').count() == 2;
+        let known_json = library || ["config.json", "plateformes.json", "session.json", "historique.json", "badges.json"].contains(&key.as_str());
+        if known_json && item.size > INSPECTION_MAX_JSON_BYTES {
+            return Err("Diagnostic incomplet : JSON supérieur à 32 Mio".into());
+        }
+        let entry = match password.filter(|p| !p.trim().is_empty()) {
+            Some(pw) => archive.by_index_decrypt(item.index, pw.as_bytes()),
+            None => archive.by_index(item.index),
+        }.map_err(|_| "Lecture ou déchiffrement ZIP impossible")?;
+        let mut reader = entry.take(item.size + 1);
+        let count = if known_json {
+            let mut raw = Vec::new();
+            let count = reader.read_to_end(&mut raw).map_err(|_| "Contenu ZIP illisible ou altéré")? as u64;
+            if count != item.size { return Err("Taille ZIP incohérente".into()); }
+            let value: serde_json::Value = serde_json::from_slice(&raw).map_err(|_| "JSON de sauvegarde invalide")?;
+            if library {
+                let games = value.get("jeux").and_then(|v| v.as_array()).ok_or("Bibliothèque sans tableau jeux")?;
+                report.libraries += 1;
+                report.games = report.games.checked_add(games.len() as u64).ok_or("Compteur de jeux trop important")?;
+                if let Some(mut identities) = report.identities.take() {
+                    if let Some(filename) = item.rel.file_name().and_then(|n| n.to_str()) {
+                        if identities.add(filename, &value).is_ok() { report.identities = Some(identities); }
+                    }
+                }
+            } else if key == "plateformes.json" {
+                if !value.is_array() { return Err("Structure des plateformes invalide".into()); }
+                report.has_platforms = true;
+            } else {
+                if !value.is_object() { return Err("Structure JSON inattendue".into()); }
+                if key == "config.json" { report.has_config = true; }
+            }
+            report.json_checked += 1;
+            count
+        } else {
+            io::copy(&mut reader, &mut io::sink()).map_err(|_| "Contenu ZIP illisible ou altéré")?
+        };
+        if count != item.size { return Err("Taille ZIP incohérente".into()); }
+        report.files += 1;
+        report.bytes = report.bytes.checked_add(count).ok_or("Taille ZIP excessive")?;
+    }
+    let after = archive.into_inner().metadata().map_err(|_| "Métadonnées de sauvegarde indisponibles")?;
+    if before.len() != after.len() || before.modified().ok() != after.modified().ok() {
+        return Err("Sauvegarde modifiée pendant le diagnostic".into());
+    }
+    Ok(report)
+}
+
 /// Réserve une copie de repli du dossier actif. La copie n'est pas supprimée
 /// après succès et reste réutilisable manuellement. Bascule par renames sur le
 /// même volume ; si Windows bloque la bascule, les données actives sont intactes.
@@ -286,7 +554,12 @@ pub fn import_backup(root: &Path, source: &Path, password: Option<&str>) -> Resu
     real_directory(root)?;
     let parent = root.parent().ok_or("Dossier GameDraw invalide")?;
     fs::create_dir_all(parent).map_err(|e| format!("Accès au dossier de données : {e}"))?;
+    if !source.is_absolute() { return Err("Chemin absolu de sauvegarde requis".into()); }
+    let meta = fs::symlink_metadata(source).map_err(|_| "Sauvegarde inaccessible")?;
+    reject_special(&meta)?;
+    if !meta.is_file() { return Err("Fichier de sauvegarde attendu".into()); }
     let file = File::open(source).map_err(|e| format!("Ouverture du ZIP : {e}"))?;
+    let before = file.metadata().map_err(|_| "Métadonnées de sauvegarde indisponibles")?;
     let mut archive = zip::ZipArchive::new(file).map_err(|e| format!("Lecture ZIP : {e}"))?;
     let plan = inspect_zip(&mut archive)?;
     let stage = new_sibling(root, "restore-stage", true)?;
@@ -316,7 +589,12 @@ pub fn import_backup(root: &Path, source: &Path, password: Option<&str>) -> Resu
             if written > MAX_TOTAL_BYTES { return Err("Limite ZIP décompressée atteinte".into()); }
             out.sync_all().map_err(|e| format!("Synchronisation fichier extrait : {e}"))?;
         }
+        if !known_data_exists(&stage)? { return Err("Aucune donnée GameDraw reconnue après extraction".into()); }
         validate_json(&stage)?;
+        let after = archive.into_inner().metadata().map_err(|_| "Métadonnées de sauvegarde indisponibles")?;
+        if before.len() != after.len() || before.modified().ok() != after.modified().ok() {
+            return Err("Sauvegarde modifiée pendant la préparation".into());
+        }
         Ok(())
     })();
     if let Err(e) = stage_result {
@@ -397,7 +675,7 @@ fn known_data_exists(root: &Path) -> Result<bool, String> {
             let item = item.map_err(|e| e.to_string())?;
             let meta = fs::symlink_metadata(item.path()).map_err(|e| e.to_string())?;
             reject_special(&meta)?;
-            if item.path().extension().is_some_and(|ext| ext == "json") {
+            if item.path().file_name().and_then(|name| name.to_str()).is_some_and(|name| name.to_ascii_lowercase().ends_with(".json")) {
                 if !meta.is_file() { return Err(format!("Bibliothèque attendue : {:?}", item.path())); }
                 found = true;
             }
@@ -509,6 +787,134 @@ mod integration_tests {
         root
     }
     #[test]
+    fn compare_backup_same_totals_different_membership() {
+        let f = Fixture::new(); let root = export_fixture(&f);
+        fs::write(root.join("jeux/steam.json"), r#"{"platformId":"steam","jeux":[{"id":"shared"},{"id":"current"}]}"#).unwrap();
+        let dest = f.zip(&[("jeux/steam.json", r#"{"platformId":"steam","jeux":[{"id":"shared"},{"id":"backup"}]}"#)]);
+        let before = fs::read(root.join("jeux/steam.json")).unwrap();
+        let report = inspect_backup(&dest, None).unwrap().compare_with_profile(&root);
+        let d = report.comparison.as_ref().unwrap();
+        assert_eq!((d.current_games, d.common_games, d.current_only_games, d.backup_only_games), (2,1,1,1));
+        let wire = serde_json::to_string(&report).unwrap();
+        assert!(!wire.contains("shared") && !wire.contains("identities"));
+        assert_eq!(fs::read(root.join("jeux/steam.json")).unwrap(), before);
+    }
+    #[test]
+    fn compare_backup_fields_counts_only_shared_games_and_never_leaks_values() {
+        let f = Fixture::new(); let root = export_fixture(&f);
+        let current = r#"{"platformId":"steam","jeux":[{"id":"a","note":5,"coupDeCoeur":true,"commentaire":"SECRET_CURRENT","heuresJouees":42,"cover":"PRIVATE_PATH","statut":"Termine"},{"id":"b","note":2},{"id":"current-only","note":4}]}"#;
+        fs::write(root.join("jeux/steam.json"), current).unwrap();
+        let dest = f.zip(&[("jeux/steam.json", r#"{"platformId":"steam","jeux":[{"id":"a","note":1,"coupDeCoeur":false,"commentaire":"SECRET_BACKUP","heuresJouees":1,"cover":"OTHER_PATH","statut":"NonCommence"},{"note":2,"id":"b"},{"id":"backup-only","note":1}]}"#)]);
+        let report = inspect_backup(&dest,None).unwrap().compare_with_profile(&root);
+        let d = &report.comparison.as_ref().unwrap().fields;
+        assert_eq!((d.compared_games,d.changed_games,d.unchanged_games),(2,1,1));
+        assert_eq!([d.favorites,d.progress,d.ratings,d.playtime,d.cover_references,d.game_information],[1;6]);
+        let wire = serde_json::to_string(&report).unwrap();
+        for secret in ["SECRET", "PRIVATE_PATH", "OTHER_PATH", "current-only", "backup-only", "fingerprint"] { assert!(!wire.contains(secret)); }
+        assert_eq!(fs::read_to_string(root.join("jeux/steam.json")).unwrap(),current);
+    }
+    #[test]
+    fn compare_backup_fields_distinguishes_missing_null_and_default() {
+        let a = game_field_fingerprints(&serde_json::json!({})).unwrap();
+        let b = game_field_fingerprints(&serde_json::json!({"heuresJouees":null,"coupDeCoeur":false})).unwrap();
+        let mut d = BackupFieldComparison::default(); d.add(&a,&b);
+        assert_eq!((d.changed_games,d.favorites,d.playtime,d.ratings),(1,1,1,0));
+    }
+    #[test]
+    fn compare_backup_fields_ignores_unknown_fields_and_object_key_order() {
+        let a = game_field_fingerprints(&serde_json::json!({"defis":[{"id":"a","complete":true}],"unknown":1})).unwrap();
+        let b = game_field_fingerprints(&serde_json::json!({"defis":[{"complete":true,"id":"a"}],"unknown":2})).unwrap();
+        let mut d = BackupFieldComparison::default(); d.add(&a,&b);
+        assert_eq!((d.changed_games,d.unchanged_games),(0,1));
+    }
+    #[test]
+    fn compare_backup_distinguishes_same_game_id_across_platforms() {
+        let f = Fixture::new(); let root = export_fixture(&f);
+        fs::write(root.join("jeux/steam.json"), r#"{"platformId":"steam","jeux":[{"id":"shared"}]}"#).unwrap();
+        let dest = f.zip(&[("jeux/switch.json", r#"{"platformId":"switch","jeux":[{"id":"shared"}]}"#)]);
+        let report = inspect_backup(&dest, None).unwrap().compare_with_profile(&root);
+        let d = report.comparison.unwrap();
+        assert_eq!((d.common_libraries,d.current_only_libraries,d.backup_only_libraries,d.common_games,d.current_only_games,d.backup_only_games),(0,1,1,0,1,1));
+    }
+    #[test]
+    fn compare_backup_invalid_identity_is_optional_not_a_zip_failure() {
+        let f = Fixture::new(); let root = export_fixture(&f);
+        for raw in [r#"{"jeux":[{}]}"#,r#"{"platformId":"wrong","jeux":[]}"#,r#"{"platformId":"steam","jeux":[{"id":"a"},{"id":"A"}]}"#] {
+            let dest = f.zip(&[("jeux/steam.json", raw)]);
+            let report = inspect_backup(&dest,None).unwrap().compare_with_profile(&root);
+            assert!(report.comparison.is_none());
+            assert_eq!(report.libraries,1);
+        }
+    }
+    #[test]
+    fn compare_backup_bad_current_profile_does_not_invalidate_archive() {
+        let f = Fixture::new(); let root = export_fixture(&f);
+        fs::write(root.join("jeux/steam.json"), "not-json").unwrap();
+        let dest = f.zip(&[("jeux/steam.json", r#"{"platformId":"steam","jeux":[{"id":"a"}]}"#)]);
+        let report = inspect_backup(&dest,None).unwrap().compare_with_profile(&root);
+        assert!(report.comparison.is_none());
+        assert_eq!(report.games,1);
+    }
+
+    #[test]
+    fn inspect_backup_plain_and_encrypted_without_mutation() {
+        for password in [None, Some("clé test ,;#")] {
+            let f = Fixture::new(); let root = export_fixture(&f);
+            let dest = f.base.join("export.zip");
+            export_backup(&root, &dest, password).unwrap();
+            let before = fs::read(&dest).unwrap();
+            let config = fs::read(root.join("config.json")).unwrap();
+            let entries = fs::read_dir(&f.base).unwrap().count();
+            let report = inspect_backup(&dest, password).unwrap();
+            assert_eq!(report.files, 7); assert_eq!(report.json_checked, 6);
+            assert_eq!(report.libraries, 1); assert_eq!(report.games, 0);
+            assert!(report.has_config && report.has_platforms);
+            assert_eq!(fs::read(&dest).unwrap(), before);
+            assert_eq!(fs::read(root.join("config.json")).unwrap(), config);
+            assert_eq!(fs::read_dir(&f.base).unwrap().count(), entries);
+            if password.is_some() {
+                assert!(inspect_backup(&dest, None).is_err());
+                assert!(inspect_backup(&dest, Some("wrong")).is_err());
+            }
+        }
+    }
+    #[test]
+    fn inspect_backup_rejects_malformed_json_and_wrong_structure() {
+        for files in [vec![("config.json", "not json")], vec![("plateformes.json", "{}")], vec![("jeux/steam.json", "{}")]] {
+            let f = Fixture::new(); let dest = f.zip(&files);
+            assert!(inspect_backup(&dest, None).is_err());
+            assert!(!f.root().exists());
+        }
+    }
+    #[test]
+    fn inspect_backup_reports_partial_profile_and_counts_games() {
+        let f = Fixture::new(); let dest = f.zip(&[("jeux/steam.json", r#"{"jeux":[{},{}]}"#)]);
+        let report = inspect_backup(&dest, None).unwrap();
+        assert_eq!(report.games, 2); assert_eq!(report.libraries, 1);
+        assert!(!report.has_config && !report.has_platforms);
+        assert!(!f.root().exists());
+    }
+    #[test]
+    fn inspect_backup_rejects_corrupted_stored_content() {
+        let f = Fixture::new(); let dest = f.base.join("stored.zip");
+        let mut writer = zip::ZipWriter::new(File::create(&dest).unwrap());
+        let options: zip::write::FileOptions<()> = zip::write::FileOptions::default().compression_method(zip::CompressionMethod::Stored);
+        writer.start_file("config.json", options.clone()).unwrap(); writer.write_all(b"{}").unwrap();
+        writer.start_file("images/test.png", options).unwrap(); writer.write_all(b"UNIQUE_PAYLOAD_TEST").unwrap(); writer.finish().unwrap();
+        let mut raw = fs::read(&dest).unwrap();
+        let pos = raw.windows(b"UNIQUE_PAYLOAD_TEST".len()).position(|w| w == b"UNIQUE_PAYLOAD_TEST").unwrap();
+        raw[pos] ^= 1; fs::write(&dest, raw).unwrap();
+        assert!(inspect_backup(&dest, None).is_err());
+    }
+    #[test]
+    fn inspect_backup_reuses_path_and_pending_journal_guards() {
+        for files in [vec![("config.json", "{}"), ("../escape", "bad")], vec![("config.json", "{}"), (".gamedraw-draw-pending.json", "{}")]] {
+            let f = Fixture::new(); let dest = f.zip(&files);
+            assert!(inspect_backup(&dest, None).is_err());
+        }
+    }
+
+    #[test]
     fn export_roundtrip_plain_and_encrypted_preserves_bytes() {
         for password in [None, Some("clé test ,;#")] {
             let f = Fixture::new(); let root = export_fixture(&f);
@@ -569,6 +975,51 @@ mod integration_tests {
         let archive = fixture.zip(&[("config.json", r#"{"langue":"en"}"#), (".gamedraw-draw-pending.json", "{}")]);
         assert!(import_backup(&root, &archive, None).is_err());
         assert_eq!(fs::read_to_string(root.join("config.json")).unwrap(), r#"{"langue":"fr"}"#);
+    }
+
+    #[test]
+    fn rejects_nested_only_and_wrong_profile_entry_types() {
+        for files in [vec![("jeux/nested/steam.json", "{}")],
+                      vec![("config.json/child", "{}"), ("plateformes.json", "[]")],
+                      vec![("jeux", "{}"), ("config.json", "{}")],
+                      vec![("jeux/steam.json/child", "{}"), ("config.json", "{}")]] {
+            let f = Fixture::new(); let root = f.root();
+            fs::create_dir(&root).unwrap(); fs::write(root.join("config.json"), "{}").unwrap();
+            let zip = f.zip(&files);
+            assert!(inspect_backup(&zip, None).is_err());
+            assert!(import_backup(&root, &zip, None).is_err());
+            assert_eq!(fs::read_to_string(root.join("config.json")).unwrap(), "{}");
+            assert_eq!(fs::read_dir(&f.base).unwrap().count(), 2);
+        }
+    }
+    #[test]
+    fn profile_entry_layout_preserves_partial_and_extra_files() {
+        assert_eq!(profile_entry("jeux/steam.json", false), Ok(true));
+        assert_eq!(profile_entry("config.json", false), Ok(true));
+        assert_eq!(profile_entry("jeux", true), Ok(false));
+        assert_eq!(profile_entry("jeux/extra/file.json", false), Ok(false));
+        assert!(profile_entry("config.json", true).is_err());
+        assert!(profile_entry("jeux/steam.json", true).is_err());
+        let f = Fixture::new(); let zip = f.zip(&[("config.json", "{}"), ("jeux/extra/file.json", "not profile data")]);
+        assert!(inspect_backup(&zip, None).is_ok());
+        assert!(import_backup(&f.root(), &zip, None).is_ok());
+    }
+    #[test]
+    fn rejects_invalid_uppercase_library_extension() {
+        let f = Fixture::new(); let root = f.root();
+        fs::create_dir(&root).unwrap(); fs::write(root.join("config.json"), "{}").unwrap();
+        let zip = f.zip(&[("config.json", "{}"), ("jeux/steam.JSON", "invalid")]);
+        assert!(inspect_backup(&zip, None).is_err());
+        assert!(import_backup(&root, &zip, None).is_err());
+        assert_eq!(fs::read_to_string(root.join("config.json")).unwrap(), "{}");
+    }
+    #[cfg(unix)]
+    #[test]
+    fn import_refuses_symlink_source() {
+        let f = Fixture::new(); let zip = f.zip(&[("config.json", "{}")]);
+        let link = f.base.join("alias.zip"); std::os::unix::fs::symlink(zip, &link).unwrap();
+        assert!(import_backup(&f.root(), &link, None).is_err());
+        assert!(!f.root().exists());
     }
 
     #[test]

@@ -132,7 +132,7 @@
     {#if pageInfo.pages > 1}
       <div bind:this={pageAnchor}><LibraryPager info={pageInfo} langue={config.langue} onPage={goPage} /></div>
     {/if}
-    <div class="grille-backlog" use:motionEntrance use:gameCardMotion use:visiblePulse={config.ledAnimation === "pulse"}>
+    <div class="grille-backlog" use:motionEntrance={config.fxPerformanceProfile === "eco" ? 0 : 200} use:gameCardMotion={config.fxPerformanceProfile !== "eco"} use:visiblePulse={config.ledAnimation === "pulse" && config.fxPerformanceProfile !== "eco"}>
       {#each pageInfo.items as jeu (jeu.id)}
         {@const history = historyIndex.get(jeu.id)}
         {@const tempsCumule = history?.minutes ?? 0}
@@ -143,28 +143,30 @@
         <button class="carte-backlog gd-game-card" onclick={() => onOuvrirJeu(jeu.id)}>
           <span class="gd-card-edge" aria-hidden="true"><span data-card-sheen></span></span>
           <div class="cover-backlog">
-            <CoverImage path={jeu.cover} alt={jeu.nom} />
+            <CoverImage path={jeu.cover} alt={jeu.nom} finish="preference" />
             <span
               class="badge-statut"
               style="background: {statutJeu.couleur}; --couleur-halo: {statutJeu.couleur};"
               class:pulse={jeu.statut === "EnCours" && config.ledAnimation === "pulse"}
             ></span>
             {#if jeu.envieDeFaire || jeu.coupDeCoeur || jeu.complete100}
-              <div class="badges-coeur">
-                {#if jeu.coupDeCoeur}<Heart size={14} strokeWidth={2} fill="var(--danger)" color="var(--danger)" />{/if}
-                {#if jeu.envieDeFaire}<Heart size={14} strokeWidth={2} fill="var(--accent)" color="var(--accent)" />{/if}
-                {#if jeu.complete100}<Award size={14} strokeWidth={2} fill="#EAB308" color="#EAB308" />{/if}
+              <div class="badges-coeur gd-card-markers">
+                {#if jeu.coupDeCoeur}<span class="gd-card-marker favorite" role="img" aria-label={tr(config.langue, "Coup de cœur", "Favorite")} title={tr(config.langue, "Coup de cœur", "Favorite")}><Heart size={13} strokeWidth={2} fill="currentColor" color="currentColor" aria-hidden="true" /></span>{/if}
+                {#if jeu.envieDeFaire}<span class="gd-card-marker wanted" role="img" aria-label={tr(config.langue, "Envie de faire", "Want to play")} title={tr(config.langue, "Envie de faire", "Want to play")}><Heart size={13} strokeWidth={2} fill="none" color="currentColor" aria-hidden="true" /></span>{/if}
+                {#if jeu.complete100}<span class="gd-card-marker complete" role="img" aria-label={tr(config.langue, "100 %", "100% complete")} title={tr(config.langue, "100 %", "100% complete")}><Award size={13} strokeWidth={2} fill="none" color="currentColor" aria-hidden="true" /></span>{/if}
               </div>
             {/if}
           </div>
           <p class="nom-backlog" title={jeu.nom}>{jeu.nom}</p>
-          <p class="statut-backlog"><span style="background: {statutJeu.couleur}"></span>{labelStatut(config.langue, statutJeu.id, statutJeu.label, statutJeu.integre)}</p>
+          <div class="gd-card-meta">
+              <p class="statut-backlog"><span style="background: {statutJeu.couleur}"></span>{labelStatut(config.langue, statutJeu.id, statutJeu.label, statutJeu.integre)}</p>
           {#if jeu.note > 0}
             <p class="note-backlog">
               <IconeNote size={12} strokeWidth={2} fill="var(--accent)" color="var(--accent)" />
-              {jeu.note}
+              {jeu.note}/5
             </p>
           {/if}
+            </div>
           {#if jeuTags.length > 0}
             <div class="puces-tags">
               {#each jeuTags.slice(0, 3) as tag}
@@ -316,11 +318,10 @@
     border: 1px solid var(--border);
     background: var(--gd-material-panel, linear-gradient(155deg, var(--studio-top, var(--card)), var(--studio-bottom, var(--card))));
     box-shadow: var(--gd-material-depth, inset 0 1px 0 color-mix(in srgb, var(--text) 14%, transparent), inset 0 -2px 0 color-mix(in srgb, var(--border) 28%, transparent), 0 2px 4px var(--studio-shadow, transparent), 0 5px 12px var(--studio-shadow, transparent));
-    transition: transform 160ms var(--ui-ease), border-color 160ms ease;
+    transition: border-color 140ms ease;
   }
   @media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) and (forced-colors: none) {
-    .carte-backlog:hover { transform: translateY(-2px); }
-    .carte-backlog:active { transform: translateY(0); }
+    .carte-backlog:active { border-color: var(--studio-outline, var(--accent)); }
   }
   .carte-backlog:focus-visible {
     border-color: var(--studio-outline, var(--accent));
@@ -336,7 +337,7 @@
     position: relative;
     width: 100%;
     aspect-ratio: 3 / 4;
-    border-radius: var(--radius-sm);
+    border-radius: 8px;
     overflow: hidden;
     background: var(--input);
     box-shadow: 0 2px 5px var(--studio-shadow, transparent);
@@ -357,7 +358,7 @@
     position: absolute;
     z-index: 2;
     top: 8px;
-    right: 8px;
+    left: 8px;
     width: 5px;
     height: 5px;
     border-radius: 50%;
@@ -368,12 +369,13 @@
     position: absolute;
     z-index: 2;
     padding: 3px;
-    border-radius: 6px;
-    background: rgba(15, 17, 24, .82);
-    top: 8px;
-    left: 8px;
+    border-radius: 8px;
+    background: #141c28;
+    top: 6px;
+    right: 6px;
     display: flex;
     gap: 3px;
+    pointer-events: none;
   }
   .badge-statut.pulse::after {
     content: "";
@@ -386,7 +388,7 @@
     animation-play-state: paused;
     visibility: hidden;
   }
-  .badge-statut.pulse[data-pulse-visible]::after { animation-play-state: running; visibility: visible; }
+  .badge-statut.pulse:global([data-pulse-visible])::after { animation-play-state: running; visibility: visible; }
   @keyframes pulse-statut {
     0% { opacity: .8; transform: scale(1); }
     75%, 100% { opacity: 0; transform: scale(1.9); }
@@ -408,6 +410,7 @@
     display: -webkit-box;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
+    line-clamp: 2;
     overflow-wrap: anywhere;
     line-height: 1.3;
     min-height: 2.6em;
@@ -462,8 +465,8 @@
   @media (min-width:1600px) { .grille-backlog { grid-template-columns:repeat(auto-fill,minmax(min(100%,180px),1fr)); } }
   /* T8K — inset crystal frame and satin metadata, independent of bitmap. */
   .cover-backlog::after { content:""; position:absolute; inset:0; border-radius:inherit; pointer-events:none; box-shadow:inset 0 0 0 1px color-mix(in srgb, var(--studio-outline,var(--accent)) 40%,transparent), inset 0 1px 0 #ffffff26; }
-  .statut-backlog { width:fit-content; max-width:100%; min-width:0; padding:3px 6px; border:1px solid var(--border); border-radius:7px; background:var(--input); color:var(--studio-text,var(--text)); line-height:1.35; }
-  .note-backlog { width:fit-content; max-width:100%; padding:2px 6px; border:1px solid var(--border); border-radius:7px; background:var(--studio-top,var(--card)); color:var(--studio-ink,var(--accent)); font-variant-numeric:tabular-nums; }
+  .statut-backlog { margin:0; width:fit-content; max-width:100%; min-width:0; padding:3px 6px; border:1px solid var(--border); border-radius:7px; background:var(--input); color:var(--studio-text,var(--text)); line-height:1.35; }
+  .note-backlog { margin:0; width:fit-content; max-width:100%; padding:2px 6px; border:1px solid var(--border); border-radius:7px; background:var(--studio-top,var(--card)); color:var(--studio-ink,var(--accent)); font-variant-numeric:tabular-nums; }
   .note-backlog :global(svg) { flex:none; color:currentColor; }
   @media (forced-colors: active) {
     .carte-backlog { border-color:ButtonText; box-shadow:none; }

@@ -71,6 +71,21 @@ fn public_image_from_html(html: &str) -> Result<String, String> {
     Err("Cette page ne fournit pas de lien image public utilisable. Sur SteamGridDB : clic droit sur la jaquette → Copier l'adresse de l'image, ou enregistrer le fichier.".into())
 }
 
+/// Read only the current address of the isolated public browser, on explicit
+/// request from main. No injected script, remote IPC, clipboard or DOM access.
+#[tauri::command]
+pub async fn steamgriddb_opened_grid_page(window: tauri::WebviewWindow) -> Result<String, String> {
+    use tauri::Manager;
+    if window.label() != "main" { return Err("Fenêtre principale requise.".into()); }
+    let browser = window.app_handle().get_webview_window("steamgriddb-public")
+        .ok_or("Ouvre d'abord les résultats SteamGridDB.")?;
+    let url = browser.url().map_err(|_| "Adresse du site indisponible.")?;
+    let page = valid_page(url.as_str())?;
+    let id = page.path().strip_prefix("/grid/").unwrap_or_default();
+    if id.starts_with('0') { return Err("Identifiant de jaquette incorrect.".into()); }
+    Ok(page.to_string())
+}
+
 #[tauri::command]
 pub async fn steamgriddb_public_grid_image(page_url: String) -> Result<String, String> {
     let url = valid_page(&page_url)?;

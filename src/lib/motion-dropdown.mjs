@@ -1,5 +1,5 @@
 /** Finite, event-driven dropdown. Svelte owns the value; this action owns visibility/focus. */
-export function motionDropdown(root) {
+export function motionDropdown(root, enterMenu) {
   const trigger = root.querySelector('[data-dropdown-trigger]');
   const menu = root.querySelector('[data-dropdown-menu]');
   if (!trigger || !menu) return;
@@ -8,6 +8,7 @@ export function motionDropdown(root) {
   let opened = false;
   let disposed = false;
   let pending = null;
+  let entrance;
   // Prefix search is bounded by the timestamps of key events, with no timer.
   let prefix = '', lastKeyAt = -Infinity;
   const normalize = s => s.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLocaleLowerCase();
@@ -89,10 +90,13 @@ export function motionDropdown(root) {
     win.addEventListener('scroll', onScroll, true);
     // Focus can synchronously close or destroy the action. Register first.
     focusItem(selected() || (preferLast ? options().at(-1) : options()[0]));
+    // Focus can synchronously close/destroy. Animate only a real, surviving open.
+    if (opened && !disposed) entrance = enterMenu?.(menu);
   }
   function close(restoreFocus) {
     if (!opened) return;
     opened = false;
+    entrance?.destroy(); entrance = undefined;
     resetPrefix();
     if (pending !== null) { win.cancelAnimationFrame(pending.id); pending = null; }
     trigger.setAttribute('aria-expanded', 'false');

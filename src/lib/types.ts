@@ -365,6 +365,7 @@ export interface Platform {
   id: string; // slug stable, ex: "switch", "pc" — généré une seule fois à la création
   nom: string;
   actif: boolean;
+  visibilityChosen?: boolean;
 }
 
 // --- jeux/<platformId>.json ------------------------------------------------

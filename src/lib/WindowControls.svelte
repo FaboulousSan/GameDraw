@@ -50,6 +50,8 @@
   }
 </script>
 
+<svelte:window onfocus={() => refresh()}/>
+
 <div class="window-controls" role="group" aria-label={tr(langue, "Contrôles de la fenêtre", "Window controls")}>
   <button type="button" class="window-control" title={tr(langue, "Réduire", "Minimize")} aria-label={tr(langue, "Réduire la fenêtre", "Minimize window")} onclick={() => void act("minimize")}>
     <Minus size={16} strokeWidth={1.9} />

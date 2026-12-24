@@ -43,6 +43,7 @@ export function themeTileMotion(node, options = {}) {
   const doc = node.ownerDocument;
   const media = doc.defaultView?.matchMedia?.('(prefers-reduced-motion: reduce)');
   const forced = doc.defaultView?.matchMedia?.('(forced-colors: active)');
+  let enabled = options.enabled !== false;
   let active = null;
   let animation = null;
   let disposed = false;
@@ -73,7 +74,7 @@ export function themeTileMotion(node, options = {}) {
   }
   function enter(event) {
     const tile = event.target?.closest?.(tileSelector);
-    if (disposed || event.pointerType === 'touch' || !tile || !node.contains(tile) || tile === active || tile.disabled || tile.getAttribute('aria-disabled') === 'true' || doc.hidden || media?.matches || forced?.matches) return;
+    if (disposed || !enabled || event.pointerType === 'touch' || !tile || !node.contains(tile) || tile === active || tile.disabled || tile.getAttribute('aria-disabled') === 'true' || doc.hidden || media?.matches || forced?.matches) return;
     // A touch/mouse click may emit focusin too: only keyboard-visible focus gets a sheen.
     if (event.type === 'focusin' && typeof tile.matches === 'function' && !tile.matches(':focus-visible')) return;
     if (event.relatedTarget?.nodeType && tile.contains(event.relatedTarget)) return;
@@ -102,7 +103,10 @@ export function themeTileMotion(node, options = {}) {
   function onChange() { if (doc.hidden || media?.matches || forced?.matches) stop(); }
   node.addEventListener('pointerover', enter);
   node.addEventListener('focusin', enter);
-  return { destroy() {
+  return { update(value) {
+    enabled = value !== false;
+    if (!enabled) stop();
+  }, destroy() {
     if (disposed) return;
     disposed = true; stop();
     node.removeEventListener('pointerover', enter);
@@ -111,8 +115,8 @@ export function themeTileMotion(node, options = {}) {
 }
 
 /** Reuse the studio controller on game grids. Sheen is confined to the card edge. */
-export function gameCardMotion(node) {
-  return themeTileMotion(node, {tileSelector: ".gd-game-card", sheenSelector: "[data-card-sheen]", duration: 420});
+export function gameCardMotion(node, enabled = true) {
+  return themeTileMotion(node, {enabled, tileSelector: ".gd-game-card", sheenSelector: "[data-card-sheen]", duration: 420});
 }
 
 /** One short edge highlight for the notification mode selector. */

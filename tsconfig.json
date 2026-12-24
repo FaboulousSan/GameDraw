@@ -6,6 +6,8 @@
     "module": "ESNext",
     "resolveJsonModule": true,
     "strict": true,
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
     "moduleResolution": "bundler"
   },
   "include": ["src/**/*.ts", "src/**/*.svelte"]

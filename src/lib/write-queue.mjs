@@ -5,7 +5,10 @@ export class WriteQueue {
   #tail = Promise.resolve();
   #pending = 0;
   #sealed = false;
-  #failures = new Set();
+  // Last failed attempt per key, ordered by submission (not completion).
+  #failures = new Map();
+  #attempt = 0;
+  #failureRevision = 0;
   #reserved = false;
   #composite = false;
 
@@ -48,23 +51,37 @@ export class WriteQueue {
   async whenClosing(task, approvedFailures = [], approvedSealed = false) {
     if (this.#reserved || this.#composite || this.#pending ||
         (this.#sealed && !approvedSealed) ||
-        [...this.#failures].some(key => !approvedFailures.includes(key)))
+        [...this.#failures.keys()].some(key => !approvedFailures.includes(key)))
       throw new Error("Persistence changed or is busy; retry closing.");
     this.#reserved = true;
     try { return await task(); } finally { this.#reserved = false; }
   }
 
+  #recordFailure(key, attempt) {
+    if (!key || (this.#failures.get(key) ?? 0) > attempt) return;
+    this.#failures.set(key, attempt);
+    this.#failureRevision++;
+  }
+
   run(task, saveKey) {
+    const attempt = saveKey ? ++this.#attempt : 0;
     if (this.#reserved) {
-      if (saveKey) this.#failures.add(saveKey);
+      this.#recordFailure(saveKey, attempt);
       return Promise.reject(new Error("Persistence reserved for update."));
     }
-    if (this.#sealed) return Promise.reject(new Error("Persistence paused: restart GameDraw after restore/reset."));
+    if (this.#sealed) {
+      this.#recordFailure(saveKey, attempt);
+      return Promise.reject(new Error("Persistence paused: restart GameDraw after restore/reset."));
+    }
     this.#pending++;
     const result = this.#tail.then(task);
     this.#tail = result.then(
-      () => { if (saveKey) this.#failures.delete(saveKey); this.#pending--; },
-      () => { if (saveKey) this.#failures.add(saveKey); this.#pending--; },
+      () => {
+        // An older queued success cannot certify a newer rejected snapshot.
+        if (saveKey && (this.#failures.get(saveKey) ?? 0) <= attempt) this.#failures.delete(saveKey);
+        this.#pending--;
+      },
+      () => { this.#recordFailure(saveKey, attempt); this.#pending--; },
     );
     return result;
   }
@@ -151,7 +168,10 @@ export class WriteQueue {
     do { observed = this.#tail; await observed; } while (observed !== this.#tail);
   }
 
-  status() { return { pending: this.#pending + Number(this.#composite), failedSaves: [...this.#failures], sealed: this.#sealed }; }
+  status() { return { pending: this.#pending + Number(this.#composite), failedSaves: [...this.#failures.keys()], sealed: this.#sealed }; }
+
+  /** In-memory revision for close consent; no persisted data or identifiers added. */
+  closeStatus() { return { ...this.status(), failureRevision: this.#failureRevision }; }
 
   /** Diagnostic only: a subsequent operation may enqueue more work. */
   async check() { await this.drain(); return this.status(); }

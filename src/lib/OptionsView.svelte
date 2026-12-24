@@ -1,7 +1,8 @@
 <script lang="ts">
   import WindowsStartupCard from "./WindowsStartupCard.svelte";
+  import WindowPlacementCard from "./WindowPlacementCard.svelte";
   import { openUrl } from "@tauri-apps/plugin-opener";
-  import { normalizeChristmas, normalizeGarlandPattern, GARLAND_PATTERNS, GARLAND_PALETTES, GARLAND_SPEEDS, GARLAND_INTENSITIES, garlandPalette, garlandSpeed, garlandIntensity, garlandDuration, garlandRecipeReset, type ChristmasSettings } from "./christmas";
+  import { normalizeChristmas, normalizeGarlandPattern, GARLAND_PATTERNS, GARLAND_PALETTES, GARLAND_SPEEDS, garlandPalette, garlandSpeed, garlandBrightness, garlandBrightnessPatch, garlandOptics, garlandDuration, garlandRecipeReset, type ChristmasSettings } from "./christmas";
   import { onDestroy, untrack, tick } from "svelte";
   import { prefersReducedMotion, motionView, saveConfirmationMotion } from "./ui-motion";
   import { dataModal } from "./data-modal.mjs";
@@ -24,11 +25,15 @@
   import { tr, labelStatut } from "./i18n";
   import MotionDropdown from "./MotionDropdown.svelte";
   import ThemeStudio from "./ThemeStudio.svelte";
+  import CoverFinishStudio from "./CoverFinishStudio.svelte";
   import MaterialStudio from "./MaterialStudio.svelte";
   import PerformanceMonitor from "./PerformanceMonitor.svelte";
   import { MATERIALS, normalizeMaterial } from "./materials";
   import GithubUpdatesView from "./GithubUpdatesView.svelte";
+  import { validateBackupInspection, backupInspectionNeedsReview, type BackupInspection } from "./backup-inspection";
+  import { trySummarizeCoverHealth, serializeCoverHealth } from "./data-health-summary";
   import type { RecoveryReport, RecoveryProblem } from "./recovery-report";
+  import { filterCoverIssues, type CoverIssueFilter } from "./data-health-filter";
   import type { GithubRelease } from "./api";
   import { APP_NAME, APP_VERSION, APP_BUILD, APP_CREATOR, APP_COPYRIGHT, APP_COPYRIGHT_EN } from "./app-meta";
 
@@ -59,8 +64,15 @@
   const christmas = $derived(normalizeChristmas(config.christmas));
   const garlandReset = $derived(garlandRecipeReset(christmas));
   const garlandPreviewColors = $derived(garlandPalette(christmas.garlandPalette).colors);
-  const garlandPreviewIntensity = $derived(garlandIntensity(christmas.garlandIntensity));
+  let garlandDraft = $state<number | null>(null);
+  const garlandPercent = $derived(garlandDraft ?? garlandBrightness(christmas.garlandBrightness, christmas.garlandIntensity));
+  const garlandPreviewIntensity = $derived(garlandOptics(christmas.garlandIntensity, garlandPercent));
+  function commitGarlandBrightness(value: number) {
+    garlandDraft = null;
+    if (value !== garlandBrightness(christmas.garlandBrightness, christmas.garlandIntensity)) updateChristmas(garlandBrightnessPatch(value));
+  }
   function resetGarlandRecipe() {
+    garlandDraft = null;
     if (garlandReset) updateChristmas(garlandReset);
   }
   function revealLabel(effect: AppConfig["revealEffect"]) {
@@ -74,7 +86,19 @@
   }
   type Categorie = "notifications" | "tirage" | "connexion" | "apparence" | "statuts" | "donnees" | "misesajour" | "apropos";
   // svelte-ignore state_referenced_locally
-  let categorie = $state<Categorie>(openUpdates ? "misesajour" : "tirage");
+  let advancedDrawOpen = $state(false);
+  const releaseHistoryUrl = "https://github.com/FaboulousSan/GameDraw/releases";
+  let releaseLinkFailed = $state(false);
+  async function openReleaseHistory() {
+    try {
+      await openUrl(releaseHistoryUrl);
+      releaseLinkFailed = false;
+    } catch {
+      releaseLinkFailed = true;
+    }
+  }
+
+  let categorie = $state<Categorie>(untrack(() => openUpdates ? "misesajour" : "tirage"));
   const categories = [
     { id: "tirage", icon: Dices, fr: "Tirage", en: "Draw", descFr: "Animations, sons et objectifs de session.", descEn: "Animations, sounds and session goals." },
     { id: "apparence", icon: Palette, fr: "Apparence", en: "Appearance", descFr: "Thèmes, transitions et personnalisation visuelle.", descEn: "Themes, transitions and visual customization." },
@@ -106,10 +130,11 @@
   onDestroy(() => { disposed = true; stopPreview(); saveTracker.dispose(); dataRequestEpoch++; steamGridTestEpoch++; });
   function choisirCategorie(next: Categorie) {
     if (categorie === next) return;
-    if (categorie === "donnees") dataRequestEpoch++;
+    if (categorie === "donnees") { dataRequestEpoch++; backupCheck = null; backupCheckError = false; }
     if (categorie === "connexion") { rawgKeyVisible = false; steamKeyVisible = false; steamGridKeyVisible = false; }
     if (categorie === "tirage") {
       stopPreview();
+      advancedDrawOpen = false;
       stageExpanded = false;
       stageLayoutEpoch++;
       drawDraft = null;
@@ -161,17 +186,38 @@
   let nouveauStatutLabel = $state("");
   let nouveauStatutCouleur = $state("#89B4FA");
   let diagnosticEnCours = $state(false);
+  let backupCheckBusy = $state(false);
+  let backupCheck = $state<BackupInspection | null>(null);
+  let backupCheckError = $state(false);
   let diagnostic = $state<RecoveryReport | null>(null);
+  const healthSummary = $derived(trySummarizeCoverHealth(diagnostic));
+  const healthShareText = $derived(healthSummary ? serializeCoverHealth(healthSummary) : "");
+  let healthCopyStatus = $state<"idle" | "copied" | "failed">("idle");
+  async function copyHealthSummary() {
+    const snapshot = diagnostic;
+    if (!healthShareText) return;
+    healthCopyStatus = "idle";
+    try {
+      await navigator.clipboard.writeText(healthShareText);
+      if (!disposed && diagnostic === snapshot) healthCopyStatus = "copied";
+    } catch { if (!disposed && diagnostic === snapshot) healthCopyStatus = "failed"; }
+  }
   let diagnosticError = $state("");
   let diagnosticPage = $state(0);
+  let diagnosticFilter = $state<CoverIssueFilter>("all");
+  let diagnosticQuery = $state("");
+  const filteredIssues = $derived(filterCoverIssues(diagnostic?.problems ?? [], diagnosticFilter, diagnosticQuery));
   let diagnosticTime = $state("");
   const diagnosticPageSize = 20;
   async function analyserJaquettes() {
-    if (disposed || recoveryRequired || diagnosticEnCours || sauvegardeEnCours || restaurationEnCours || suppressionEnCours || confirmationSuppression || restaurationTerminee || suppressionTerminee) return;
+    if (disposed || recoveryRequired || backupCheckBusy || diagnosticEnCours || sauvegardeEnCours || restaurationEnCours || suppressionEnCours || confirmationSuppression || restaurationTerminee || suppressionTerminee) return;
     diagnosticEnCours = true;
     diagnostic = null;
+    healthCopyStatus = "idle";
     diagnosticError = "";
     diagnosticPage = 0;
+    diagnosticFilter = "all";
+    diagnosticQuery = "";
     try {
       diagnostic = await api.inspectLibraryRecovery();
       diagnosticTime = new Date().toLocaleTimeString(config.langue === "fr" ? "fr-FR" : "en-US");
@@ -217,7 +263,7 @@
   }
 
   async function supprimerToutesDonnees() {
-    if (!confirmationSuppression || disposed || recoveryRequired || diagnosticEnCours || saisieSuppression.trim().toUpperCase() !== "SUPPRIMER" || suppressionEnCours || sauvegardeEnCours || restaurationEnCours) return;
+    if (!confirmationSuppression || disposed || recoveryRequired || backupCheckBusy || diagnosticEnCours || saisieSuppression.trim().toUpperCase() !== "SUPPRIMER" || suppressionEnCours || sauvegardeEnCours || restaurationEnCours) return;
     diagnostic = null;
     suppressionEnCours = true;
     dataMessageKind = "delete"; dataMessageError = false;
@@ -455,7 +501,7 @@
 
   async function exporterSauvegarde() {
     if (disposed || categorie !== "donnees" || recoveryRequired || restaurationTerminee || suppressionTerminee || confirmationSuppression) return;
-    if (diagnosticEnCours || sauvegardeEnCours || restaurationEnCours || suppressionEnCours) return;
+    if (backupCheckBusy || diagnosticEnCours || sauvegardeEnCours || restaurationEnCours || suppressionEnCours) return;
     const epoch = dataRequestEpoch;
     messageDonnees = null;
     dataMessageKind = "backup"; dataMessageError = false;
@@ -480,10 +526,26 @@
     }
   }
 
+  async function verifierSauvegarde() {
+    if (disposed || categorie !== "donnees" || recoveryRequired || restaurationTerminee || suppressionTerminee || confirmationSuppression) return;
+    if (backupCheckBusy || diagnosticEnCours || sauvegardeEnCours || restaurationEnCours || suppressionEnCours) return;
+    const epoch = dataRequestEpoch;
+    const password = motDePasseImport;
+    backupCheckBusy = true; backupCheck = null; backupCheckError = false;
+    try {
+      const source = await open({ multiple: false, filters: [{ name: "Archive GameDraw", extensions: ["zip"] }] });
+      if (!source || Array.isArray(source) || disposed || epoch !== dataRequestEpoch) return;
+      const report = validateBackupInspection(await api.inspectBackup(source, password));
+      if (!disposed && epoch === dataRequestEpoch) backupCheck = report;
+    } catch { if (!disposed && epoch === dataRequestEpoch) backupCheckError = true; }
+    finally { backupCheckBusy = false; }
+  }
+
   async function restaurerSauvegarde() {
     if (disposed || categorie !== "donnees" || recoveryRequired || restaurationTerminee || suppressionTerminee || confirmationSuppression) return;
-    if (diagnosticEnCours || sauvegardeEnCours || restaurationEnCours || suppressionEnCours) return;
+    if (backupCheckBusy || diagnosticEnCours || sauvegardeEnCours || restaurationEnCours || suppressionEnCours) return;
     diagnostic = null;
+    backupCheck = null; backupCheckError = false;
     const epoch = dataRequestEpoch;
     messageDonnees = null;
     dataMessageKind = "restore"; dataMessageError = false;
@@ -492,8 +554,10 @@
     try {
       const source = await open({ multiple: false, filters: [{ name: "Archive GameDraw", extensions: ["zip"] }] });
       if (!source || Array.isArray(source) || disposed || epoch !== dataRequestEpoch) return;
+      const filename = source.split(/[\\/]/).pop() || source;
       const confirme = await confirmer(
-        tr(config.langue, "Restaurer cette sauvegarde va REMPLACER les données actuelles après vérification complète du ZIP. Une copie de récupération sera conservée. Ferme puis relance GameDraw après succès. Continuer ?", "Restoring this backup will REPLACE current data after ZIP validation. A recovery copy will be kept. Close and reopen GameDraw after success. Continue?")
+        tr(config.langue, "Archive sélectionnée : ", "Selected archive: ") + filename + "\n\n" +
+        tr(config.langue, "Restaurer ce ZIP va REMPLACER les données actuelles après contrôle de l’archive. Ce choix est indépendant du diagnostic précédent. Une copie de récupération sera conservée. Ferme puis relance GameDraw après succès. Continuer ?", "Restoring this ZIP will REPLACE current data after archive checks. This choice is independent of the previous diagnostic. A recovery copy will be kept. Close and reopen GameDraw after success. Continue?")
       );
       if (!confirme || disposed || epoch !== dataRequestEpoch) return;
       restaurationCommit = true;
@@ -548,8 +612,11 @@
         <h3 class="settings-section-title">{tr(config.langue,"Mode de tirage","Draw mode")}</h3>
         <MotionDropdown id="default-draw-mode" label={tr(config.langue,"Mode de tirage","Draw mode")} value={config.drawDefaultManualStop === true ? "manual" : "auto"}
           items={[{value:"auto",label:tr(config.langue,"Automatique (par défaut)","Automatic (default)")},{value:"manual",label:tr(config.langue,"Manuel — arrêter soi-même","Manual — stop yourself")}]} onChange={v => onConfigChange({ ...config, drawDefaultManualStop: v === "manual" })}/>
-        <p class="aide">{tr(config.langue,"Ce choix s’applique au démarrage. Sur l’accueil, le choix reste temporaire.","This choice applies at startup. The home switch is temporary.")}</p>
+        <p class="aide">{tr(config.langue,"Ce choix s’applique directement au prochain tirage.","This choice applies to the next draw.")}</p>
       </div>
+      <details class="carte-reglage advanced-draw" data-settings-wide bind:open={advancedDrawOpen} ontoggle={(e) => {if (!e.currentTarget.open) {stopPreview(); stageExpanded = false; stageLayoutEpoch++;}}}>
+        <summary>{tr(config.langue,"Options avancées","Advanced settings")} · {tr(config.langue,"Performances et studio","Performance and studio")}</summary>
+      {#if advancedDrawOpen}
       <div class="carte-reglage" data-settings-wide>
         <h3 class="settings-section-title">{tr(config.langue, "Performances graphiques", "Graphics performance")}</h3>
         <div class="fx-budget-panel">
@@ -707,6 +774,8 @@
         </div>
       </div>
 
+      {/if}
+      </details>
       <div class="carte-reglage">
         <h3 class="settings-section-title">{tr(config.langue, "Règles de tirage", "Draw rules")}</h3>
         <div class="ligne-toggle">
@@ -823,6 +892,37 @@
     {:else if categorie === "connexion"}
       <div class="surface-workbench connection-workbench">
       <div class="carte-reglage surface-card">
+        <div class="surface-heading"><span class="surface-emblem gd-emblem" aria-hidden="true"><CheckCircle2 size={21}/></span><div class="surface-copy"><h3>{tr(config.langue, "Sources de jaquettes", "Cover sources")}</h3><p class="aide">{tr(config.langue, "Activation indépendante", "Independent activation")}</p></div></div>
+        <p class="aide">{tr(config.langue, "Désactive une source pour ne plus la voir proposée dans la Fiche du jeu.", "Disable a source to hide it from the game details view.")}</p>
+        <div class="ligne-toggle">
+          <span>{tr(config.langue,"Steam (sans clé)","Steam (no key)")}</span>
+          <button type="button" class="toggle gd-switch" role="switch" aria-checked={config.sourcesCoverActives.steam} class:actif={config.sourcesCoverActives.steam} onclick={() => onConfigChange({ ...config, sourcesCoverActives: { ...config.sourcesCoverActives, steam: !config.sourcesCoverActives.steam } })} aria-label={tr(config.langue, "Activer Steam", "Enable Steam")}>
+            <span class="pastille"></span>
+          </button>
+        </div>
+        <div class="ligne-toggle">
+          <span>RAWG</span>
+          <button type="button" class="toggle gd-switch" role="switch" aria-checked={config.sourcesCoverActives.rawg} class:actif={config.sourcesCoverActives.rawg} onclick={() => onConfigChange({ ...config, sourcesCoverActives: { ...config.sourcesCoverActives, rawg: !config.sourcesCoverActives.rawg } })} aria-label={tr(config.langue, "Activer RAWG", "Enable RAWG")}>
+            <span class="pastille"></span>
+          </button>
+        </div>
+        <div class="ligne-toggle">
+          <span>SteamGridDB</span>
+          <button type="button" class="toggle gd-switch" role="switch" aria-checked={config.sourcesCoverActives.steamgriddb} class:actif={config.sourcesCoverActives.steamgriddb} onclick={() => onConfigChange({ ...config, sourcesCoverActives: { ...config.sourcesCoverActives, steamgriddb: !config.sourcesCoverActives.steamgriddb } })} aria-label={tr(config.langue, "Activer SteamGridDB", "Enable SteamGridDB")}>
+            <span class="pastille"></span>
+          </button>
+        </div>
+        <div class="ligne-toggle">
+          <span>IGDB</span>
+          <button type="button" class="toggle gd-switch" role="switch" aria-checked={config.sourcesCoverActives.igdb} class:actif={config.sourcesCoverActives.igdb} onclick={() => onConfigChange({ ...config, sourcesCoverActives: { ...config.sourcesCoverActives, igdb: !config.sourcesCoverActives.igdb } })} aria-label={tr(config.langue,"Activer IGDB","Enable IGDB")}><span class="pastille"></span></button>
+        </div>
+        <p class="aide">{tr(config.langue,"IGDB : identifiants de session dans la fiche du jeu, aucun secret enregistré.","IGDB: session credentials in game details, no saved secret.")}</p>
+      </div>
+      <details class="carte-reglage connection-help connection-credentials" data-settings-wide ontoggle={(event) => { if (!event.currentTarget.open) { rawgKeyVisible = false; steamKeyVisible = false; steamGridKeyVisible = false; } }}>
+        <summary>{tr(config.langue,"Connexions avancées et clés API","Advanced connections and API keys")}</summary>
+        <p class="aide">{tr(config.langue,"La recherche Steam de jaquettes ne nécessite aucune clé. Ouvre cette section uniquement pour connecter un service ou importer une bibliothèque Steam.","Steam cover searches require no key. Open this section only to connect a service or import a Steam library.")}</p>
+        <div class="surface-workbench">
+      <div class="carte-reglage surface-card">
         <div class="surface-heading"><span class="surface-emblem gd-emblem" aria-hidden="true"><Search size={21}/></span><div class="surface-copy"><h3>RAWG</h3><p class="aide">{tr(config.langue, "Recherche de jaquettes", "Cover search")}</p></div></div>
         <label class="connection-label" for="gd-rawg-key">{tr(config.langue,"Clé API (facultative)","API key (optional)")}</label>
         <div class="settings-key-row"><input id="gd-rawg-key" type={rawgKeyVisible ? "text" : "password"} autocomplete="off" spellcheck="false" placeholder="RAWG" value={config.rawgApiKey} onchange={(e) => onConfigChange({ ...config, rawgApiKey: e.currentTarget.value })} /><button class="btn-sgdb-action" type="button" aria-label={rawgKeyVisible ? tr(config.langue,"Masquer la clé RAWG","Hide RAWG key") : tr(config.langue,"Afficher la clé RAWG","Show RAWG key")} onclick={() => rawgKeyVisible = !rawgKeyVisible}>{#if rawgKeyVisible}<EyeOff size={15}/>{:else}<Eye size={15}/>{/if}</button></div>
@@ -855,36 +955,18 @@
           "With a key: in-app game search, portrait/landscape/square artwork galleries and previews. Without a key: browse the website, then import a local image or direct URL in the studio. A Steam Web API key will not work.")}</p></details>
         <button type="button" class="btn-sgdb-action" onclick={() => void openUrl("https://www.steamgriddb.com/profile/preferences/api").catch(() => {})}>{tr(config.langue,"Obtenir une clé API", "Get an API key")}</button>
       </div>
-      <div class="carte-reglage surface-card">
-        <div class="surface-heading"><span class="surface-emblem gd-emblem" aria-hidden="true"><CheckCircle2 size={21}/></span><div class="surface-copy"><h3>{tr(config.langue, "Sources de jaquettes", "Cover sources")}</h3><p class="aide">{tr(config.langue, "Activation indépendante", "Independent activation")}</p></div></div>
-        <p class="aide">{tr(config.langue, "Désactive une source pour ne plus la voir proposée dans la Fiche du jeu.", "Disable a source to hide it from the game details view.")}</p>
-        <div class="ligne-toggle">
-          <span>{tr(config.langue,"Steam (sans clé)","Steam (no key)")}</span>
-          <button type="button" class="toggle gd-switch" role="switch" aria-checked={config.sourcesCoverActives.steam} class:actif={config.sourcesCoverActives.steam} onclick={() => onConfigChange({ ...config, sourcesCoverActives: { ...config.sourcesCoverActives, steam: !config.sourcesCoverActives.steam } })} aria-label={tr(config.langue, "Activer Steam", "Enable Steam")}>
-            <span class="pastille"></span>
-          </button>
         </div>
-        <div class="ligne-toggle">
-          <span>RAWG</span>
-          <button type="button" class="toggle gd-switch" role="switch" aria-checked={config.sourcesCoverActives.rawg} class:actif={config.sourcesCoverActives.rawg} onclick={() => onConfigChange({ ...config, sourcesCoverActives: { ...config.sourcesCoverActives, rawg: !config.sourcesCoverActives.rawg } })} aria-label={tr(config.langue, "Activer RAWG", "Enable RAWG")}>
-            <span class="pastille"></span>
-          </button>
-        </div>
-        <div class="ligne-toggle">
-          <span>SteamGridDB</span>
-          <button type="button" class="toggle gd-switch" role="switch" aria-checked={config.sourcesCoverActives.steamgriddb} class:actif={config.sourcesCoverActives.steamgriddb} onclick={() => onConfigChange({ ...config, sourcesCoverActives: { ...config.sourcesCoverActives, steamgriddb: !config.sourcesCoverActives.steamgriddb } })} aria-label={tr(config.langue, "Activer SteamGridDB", "Enable SteamGridDB")}>
-            <span class="pastille"></span>
-          </button>
-        </div>
-        <div class="ligne-toggle">
-          <span>IGDB</span>
-          <button type="button" class="toggle gd-switch" role="switch" aria-checked={config.sourcesCoverActives.igdb} class:actif={config.sourcesCoverActives.igdb} onclick={() => onConfigChange({ ...config, sourcesCoverActives: { ...config.sourcesCoverActives, igdb: !config.sourcesCoverActives.igdb } })} aria-label={tr(config.langue,"Activer IGDB","Enable IGDB")}><span class="pastille"></span></button>
-        </div>
-        <p class="aide">{tr(config.langue,"IGDB : identifiants de session dans la fiche du jeu, aucun secret enregistré.","IGDB: session credentials in game details, no saved secret.")}</p>
-      </div>
+      </details>
       </div>
     {:else if categorie === "apparence"}
-      <div class="carte-reglage" data-settings-wide><WindowsStartupCard langue={config.langue}/></div>
+      <div class="carte-reglage" data-settings-wide>
+        <ThemeStudio value={config.theme} langue={config.langue} onChange={theme => saveStudioConfig({ ...config, theme })} {saveStatus} />
+      </div>
+      <div class="carte-reglage" data-settings-wide><WindowsStartupCard langue={config.langue} trayConfigured={config.reduireBarreSysteme}/></div>
+      <details class="carte-reglage settings-disclosure" data-settings-wide>
+        <summary>{tr(config.langue,"Fenêtre et écrans · Diagnostic et recentrage","Window and displays · Diagnostics and recentering")}</summary>
+        <div class="settings-disclosure-body"><WindowPlacementCard langue={config.langue}/></div>
+      </details>
       <div class="carte-reglage gd-christmas-settings" data-settings-wide>
         <p class="eyebrow">{tr(config.langue, "Ambiance de Noël", "Christmas atmosphere")}</p>
         <p class="aide">{tr(config.langue, "Neige, guirlande, sapin et Père Noël indépendants du thème et les uns des autres. Le mode automatique s’active en décembre (au démarrage ou au retour dans l’application).", "Snow, lights, tree and Santa independent of the theme and each other. Auto mode activates in December (at startup or when returning to the app).")}</p>
@@ -897,10 +979,12 @@
         <div class="gd-christmas-panels">
         <div class="gd-christmas-decoration">
           <p class="eyebrow">{tr(config.langue,"Décor et révélation","Decor and reveal")}</p>
-        {#each [{key:"snow",fr:"Neige dans toute l’interface",en:"Snow across the interface"},{key:"snowContinuous",fr:"Neige en continu",en:"Continuous snowfall"},{key:"garland",fr:"Guirlande lumineuse",en:"Festive lights"},{key:"garlandAnimated",fr:"Guirlande animée en continu",en:"Continuous festive lights"},{key:"santaContinuous",fr:"Passages du Père Noël en continu",en:"Recurring Santa passages"},{key:"tree",fr:"Sapin et cadeaux",en:"Tree and gifts"},{key:"seasonalReveal",fr:"Révélation Noël automatique",en:"Automatic Christmas reveal"}] as item}
+        {#each [{key:"snow",fr:"Neige dans toute l’interface",en:"Snow across the interface"},{key:"snowContinuous",fr:"Neige en continu",en:"Continuous snowfall"},{key:"garland",fr:"Guirlande lumineuse",en:"Festive lights"},{key:"garlandAnimated",fr:"Clignotement de la guirlande",en:"Festive lights animation"},{key:"santaContinuous",fr:"Passages du Père Noël en continu",en:"Recurring Santa passages"},{key:"tree",fr:"Sapin et cadeaux",en:"Tree and gifts"},{key:"seasonalReveal",fr:"Révélation Noël automatique",en:"Automatic Christmas reveal"}] as item}
           {@const key = item.key as "snow" | "snowContinuous" | "garland" | "garlandAnimated" | "santaContinuous" | "tree" | "seasonalReveal"}
           <div class="ligne-toggle"><span>{tr(config.langue,item.fr,item.en)}</span><button type="button" class="toggle gd-switch" role="switch" aria-checked={christmas[key]} class:actif={christmas[key]} aria-label={tr(config.langue,item.fr,item.en)} onclick={() => updateChristmas({[key]: !christmas[key]})}><span class="pastille"></span></button></div>
         {/each}
+          <div class="ligne-toggle"><span>{tr(config.langue,"Neige accumulée en bas","Snow accumulation at the bottom")}</span><button type="button" class="toggle gd-switch" role="switch" aria-checked={christmas.snowAccumulation === true} class:actif={christmas.snowAccumulation === true} aria-label={tr(config.langue,"Neige accumulée en bas","Snow accumulation at the bottom")} disabled={!christmas.snow} onclick={() => updateChristmas({snowAccumulation: christmas.snowAccumulation !== true})}><span class="pastille"></span></button></div>
+          <p class="aide">{tr(config.langue,"Les petits dépôts irréguliers se forment progressivement en bas de la fenêtre. Ils disparaissent si la neige ou son accumulation est désactivée.","Small uneven snow drifts form gradually at the bottom of the window. They disappear when snow or accumulation is disabled.")}</p>
           <p class="aide">{tr(config.langue,"Hors mode statique, les durées de la neige, de la guirlande et du Père Noël sont indépendantes du sapin. Le mode Éco, le mouvement réduit et le contraste forcé arrêtent les animations du décor.","Outside static mode, snow, lights and Santa have independent durations from the tree. Eco, reduced motion and forced colors stop decorative animations.")}</p>
           <MotionDropdown id="christmas-santa" label={tr(config.langue,"Père Noël et traîneau","Santa and sleigh")} value={christmas.santa}
             items={[{value:"off",label:tr(config.langue,"Désactivé","Off")},{value:"santa",label:tr(config.langue,"Père Noël seul","Santa only")},{value:"sleigh",label:tr(config.langue,"Père Noël et traîneau","Santa and sleigh")}]} onChange={v=>updateChristmas({santa:v as ChristmasSettings["santa"]})}/>
@@ -917,22 +1001,27 @@
                 <MotionDropdown id="christmas-garland-speed" label={tr(config.langue,"Vitesse de la guirlande","Light speed")} value={christmas.garlandSpeed}
                   items={GARLAND_SPEEDS.map(p=>({value:p.id,label:tr(config.langue,p.fr,p.en)}))} onChange={v=>updateChristmas({garlandSpeed:garlandSpeed(v).id})}/>
               </div>
-              <div><p class="gd-garland-label">{tr(config.langue,"Intensité","Brightness")}</p>
-                <MotionDropdown id="christmas-garland-intensity" label={tr(config.langue,"Intensité de la guirlande","Light brightness")} value={christmas.garlandIntensity}
-                  items={GARLAND_INTENSITIES.map(p=>({value:p.id,label:tr(config.langue,p.fr,p.en)}))} onChange={v=>updateChristmas({garlandIntensity:garlandIntensity(v).id})}/>
+              <div class="gd-garland-brightness">
+                <div class="gd-garland-brightness-heading"><label for="christmas-garland-intensity">{tr(config.langue,"Luminosité","Brightness")}</label><output for="christmas-garland-intensity">{garlandPercent} %</output></div>
+                <input id="christmas-garland-intensity" type="range" min="0" max="100" step="1" value={garlandPercent} aria-valuetext={`${garlandPercent} %`}
+                  oninput={e=>garlandDraft=e.currentTarget.valueAsNumber}
+                  onchange={e=>commitGarlandBrightness(e.currentTarget.valueAsNumber)}
+                  onpointercancel={()=>garlandDraft=null}/>
+                <div class="gd-garland-brightness-scale"><span>{tr(config.langue,"Discrète","Dim")}</span><span>{tr(config.langue,"Très lumineuse","Extra bright")}</span></div>
               </div>
             </div>
+            <p class="aide">{tr(config.langue,"Ajuste la luminosité de 0 à 100 %. Aperçu immédiat ; le réglage est enregistré à la fin du geste. Pour éteindre la guirlande, utilise son interrupteur.","Adjust brightness from 0 to 100%. Instant preview; the setting is saved when you finish adjusting. Use the garland switch to turn it off.")}</p>
             <div class="gd-garland-summary">
               <svg class="gd-garland-swatches" aria-hidden="true" viewBox="0 0 320 30" fill="none">
-                <path d="M0 5Q40 30 80 5Q120 30 160 5Q200 30 240 5Q280 30 320 5" stroke="#39765e" stroke-width="2"/>
+                <path d="M0 5Q40 30 80 5Q120 30 160 5Q200 30 240 5Q280 30 320 5" stroke="#39765e" stroke-width="1.4"/>
                 {#each garlandPreviewColors as color, i}
                   <g transform={`translate(${20+i*40} 23)`}>
                     <rect x="-3" y="-7" width="6" height="4" rx="1" fill="#39765e"/>
                     <g opacity={garlandPreviewIntensity.core}>
-                      <ellipse rx="8.5" ry="6.8" fill={color} opacity={garlandPreviewIntensity.halo}/>
+                      <ellipse rx="8.5" ry={6.8 * garlandPreviewIntensity.haloScale} fill={color} opacity={garlandPreviewIntensity.visualHalo}/>
                       <path d="M-2.7 -4.7Q-5 -2 -4.4 1.7Q-3.8 5.1 0 5.1Q3.8 5.1 4.4 1.7Q5 -2 2.7 -4.7Z" fill={color} stroke="#263b32" stroke-opacity=".28" stroke-width=".6"/>
-                      <path d="M-3 2Q0 5.4 3 2" stroke="#fff4da" stroke-opacity=".45" stroke-width=".7"/>
-                      <ellipse cx="-1.3" cy="-1.6" rx="1.15" ry="1.8" fill="white" opacity=".8" transform="rotate(16 -1.3 -1.6)"/>
+                      <path d="M-3 2Q0 5.4 3 2M-2.4 -3.1Q0 -4.4 2.4 -3.1M2.8 -1.6Q3.5 -.2 3.1 .7" stroke="#fff4da" stroke-opacity=".62" stroke-linecap="round" stroke-width=".65"/>
+                      <ellipse cx="-1.3" cy="-1.6" rx={garlandPreviewIntensity.highlightRx} ry={garlandPreviewIntensity.highlightRy} fill="white" opacity={garlandPreviewIntensity.highlightOpacity} transform="rotate(16 -1.3 -1.6)"/>
                     </g>
                   </g>
                 {/each}
@@ -965,17 +1054,18 @@
         <p class="aide">{tr(config.langue,"Pour une neige permanente, active « Neige dans toute l’interface » et « Neige en continu ». Si Neige en continu est désactivée, les flocons s’arrêtent après deux cycles. Le mode Statique prime toujours.","For persistent snowfall, enable “Snow across the interface” and “Continuous snowfall”. With Continuous snowfall off, flakes stop after two cycles. Static mode always takes precedence.")}</p>
         <p class="aide">{tr(config.langue,"Éco : décor statique. Le mouvement réduit et le contraste forcé sont respectés. Les effets Père Noël, Cadeaux et Noël sont aussi disponibles manuellement dans Tirage.","Eco: static decor. Reduced motion and forced colors are respected. Santa, Gifts and Christmas are also available manually under Draw.")}</p>
       </div>
-      <div class="carte-reglage" data-settings-wide>
-        <ThemeStudio value={config.theme} langue={config.langue} onChange={theme => saveStudioConfig({ ...config, theme })} {saveStatus} />
-      </div>
-      <div class="carte-reglage" data-settings-wide>
+      <details class="carte-reglage settings-disclosure" data-settings-wide>
+        <summary>{tr(config.langue,"Options visuelles avancées · Matériaux","Advanced visual settings · Materials")}</summary>
+        <div class="settings-disclosure-body">
         <p class="eyebrow">Crystal Engine 2.0</p>
         <p class="aide">{tr(config.langue, "Matériaux des surfaces principales, indépendants du thème. Relief statique, sans flou dynamique. Classic conserve le matériau historique.", "Main surface materials, independent of the theme. Static depth, no dynamic blur. Classic retains the original material.")}</p>
         <MotionDropdown id="material-list" label={tr(config.langue, "Matériau", "Material")} value={normalizeMaterial(config.material)}
           items={MATERIALS.map(m => ({ value: m.id, label: m.label }))}
           onChange={v => saveStudioConfig({ ...config, material: normalizeMaterial(v) })} />
         <MaterialStudio {config} onChange={onConfigChange} />
-      </div>
+        </div>
+      </details>
+      <div class="carte-reglage" data-settings-wide><CoverFinishStudio langue={config.langue} eco={config.fxPerformanceProfile === "eco"}/></div>
       <div class="carte-reglage">
         <p class="eyebrow">{tr(config.langue, "Densité d’affichage", "Display density")}</p>
         <p class="aide">{tr(config.langue, "La densité modifie les espacements. La largeur suit toujours la fenêtre, même agrandie.", "Density adjusts spacing. Width always follows the window, including when maximized.")}</p>
@@ -1204,16 +1294,124 @@
         </p>
       </div>
 
-      <div class="carte-reglage recovery-center surface-card surface-wide" aria-busy={diagnosticEnCours}>
-        <div class="surface-heading"><span class="surface-emblem gd-emblem" aria-hidden="true"><Database size={21}/></span><div class="surface-copy"><h3>{tr(config.langue, "Centre de récupération · Jaquettes", "Recovery center · Covers")}</h3><p class="aide">{tr(config.langue, "Diagnostic local en lecture seule", "Local read-only diagnosis")}</p></div></div>
+      <div class="carte-reglage data-operation surface-card" aria-busy={sauvegardeEnCours}>
+        <div class="data-operation-heading"><span class="data-operation-icon"><Download size={21}/></span><div><p class="eyebrow">{tr(config.langue, "Sauvegarde complète", "Full backup")}</p><p class="aide">ZIP · {tr(config.langue,"Données et jaquettes","Data and covers")}</p></div></div>
+        <p class="aide">
+          {tr(config.langue,
+            "Exporte tout le dossier de données (réglages, plateformes, toutes les bibliothèques, jaquettes et historique) en une seule archive. L’export Bibliothèque → Exporter ne couvre qu’une plateforme.",
+            "Exports the whole data folder (settings, platforms, all libraries, covers and history) into one archive. Library → Export only covers one platform."
+          )}
+        </p>
+        <p class="eyebrow">{tr(config.langue, "Mot de passe (optionnel)", "Password (optional)")}</p>
+        <input type="password" placeholder={tr(config.langue, "Laisser vide pour ne pas chiffrer", "Leave empty for no encryption")} bind:value={motDePasseExport} disabled={backupCheckBusy || diagnosticEnCours || sauvegardeEnCours || restaurationEnCours || suppressionEnCours} />
+        <p class="aide">{tr(config.langue, "Choisis un nouveau fichier hors du dossier de données. Le ZIP est relu avant validation ; une sauvegarde existante n’est jamais écrasée.", "Choose a new file outside the data folder. The ZIP is read back before completion; existing backups are never overwritten.")}</p>
+        <p class="aide">
+          {#if motDePasseExport.trim()}
+            {tr(config.langue, "L’archive sera chiffrée (AES-256) — garde ce mot de passe, il ne peut pas être récupéré s’il est perdu.", "The archive will be encrypted (AES-256) — keep this password safe, it cannot be recovered if lost.")}
+          {:else}
+            {tr(config.langue, "Aucun mot de passe : l’archive ne sera pas chiffrée.", "No password: the archive will not be encrypted.")}
+          {/if}
+        </p>
+        <button class="btn-sauvegarde" onclick={exporterSauvegarde} disabled={backupCheckBusy || diagnosticEnCours || sauvegardeEnCours || restaurationEnCours || suppressionEnCours}>
+          {#if sauvegardeEnCours}<Loader2 size={15} strokeWidth={2.2} class="spin" />{:else}<Download size={15} strokeWidth={2.2} />{/if}
+          {sauvegardeEnCours ? tr(config.langue,"Sauvegarde en cours…","Backup in progress…") : tr(config.langue, "Créer une sauvegarde", "Create backup")}
+        </button>
+        {#if messageDonnees && dataMessageKind === "backup"}<p class="message-donnees" class:data-error={dataMessageError} role={dataMessageError ? "alert" : "status"}>{messageDonnees}</p>{/if}
+      </div>
+
+      <div class="carte-reglage data-operation surface-card" aria-busy={restaurationEnCours || backupCheckBusy}>
+        <div class="data-operation-heading"><span class="data-operation-icon"><Upload size={21}/></span><div><p class="eyebrow">{tr(config.langue, "Restauration", "Restore")}</p><p class="aide">{tr(config.langue,"Validation et récupération","Validation and recovery")}</p></div></div>
+        <p class="aide aide-danger">
+          ⚠️ {tr(config.langue, "Le ZIP est contrôlé et extrait à part avant remplacement. Les anciennes données sont conservées comme copie de récupération. Redémarre l’application après restauration.", "The ZIP is checked and extracted separately before replacement. Previous data is preserved for recovery. Restart the app after restoration.")}
+        </p>
+        <p class="eyebrow">{tr(config.langue, "Mot de passe (optionnel — seulement si l’archive en avait un)", "Password (optional — only if the archive had one)")}</p>
+        <input type="password" placeholder={tr(config.langue, "Laisser vide si l’archive n’est pas chiffrée", "Leave empty if the archive is not encrypted")} bind:value={motDePasseImport} oninput={() => { backupCheck = null; backupCheckError = false; }} disabled={backupCheckBusy || diagnosticEnCours || restaurationEnCours || sauvegardeEnCours || suppressionEnCours} />
+        <button type="button" class="btn-sauvegarde" onclick={verifierSauvegarde} disabled={backupCheckBusy || diagnosticEnCours || restaurationEnCours || sauvegardeEnCours || suppressionEnCours || confirmationSuppression || recoveryRequired || restaurationTerminee || suppressionTerminee}>
+          {#if backupCheckBusy}<Loader2 size={15} class="spin" />{:else}<ShieldAlert size={15}/>{/if}
+          {backupCheckBusy ? tr(config.langue, "Vérification en cours…", "Checking backup…") : tr(config.langue, "Vérifier une sauvegarde", "Check a backup")}
+        </button>
+        <p class="aide">{tr(config.langue, "Lecture seule, sans extraction ni restauration. Le résultat concerne le ZIP sélectionné à cet instant ; la restauration le contrôle à nouveau.", "Read-only, without extraction or restoration. The result applies to the selected ZIP at that time; restore validates it again.")}</p>
+        {#if backupCheckError}<p class="message-donnees data-error" role="alert">{tr(config.langue, "Vérification non aboutie : vérifie le ZIP, son mot de passe, les limites de taille ou les opérations en cours. Aucune restauration lancée.", "Check did not complete: verify the ZIP, password, size limits or active operations. No restore was started.")}</p>{/if}
+        {#if backupCheck}
+          <div class="recovery-summary" role="status">
+            <p class="eyebrow">{backupInspectionNeedsReview(backupCheck) ? tr(config.langue, "Lecture réussie · archive à examiner", "Read completed · review archive") : tr(config.langue, "Lecture ZIP et structures JSON réussies", "ZIP read and JSON structure checks passed")}</p>
+            <p class="aide">{backupCheck.files} {tr(config.langue,"fichiers","files")} · {backupCheck.jsonChecked} JSON · {backupCheck.libraries} {tr(config.langue,"bibliothèques","libraries")} · {backupCheck.games} {tr(config.langue,"jeux","games")} · {(backupCheck.bytes / 1048576).toFixed(1)} {tr(config.langue,"Mio","MiB")}</p>
+            {#if !backupCheck.hasConfig || !backupCheck.hasPlatforms}<p class="aide aide-danger">{tr(config.langue,"Configuration ou plateformes absentes.","Configuration or platforms missing.")}</p>{/if}
+            <p class="aide">{tr(config.langue,"Le diagnostic ne valide pas les références, le décodage des images ni la compatibilité complète des données.","This check does not validate references, image decoding or full data compatibility.")}</p>
+            {#if backupCheck.comparison}
+              {@const diff = backupCheck.comparison}
+              <div class="backup-comparison">
+                <p class="eyebrow">{tr(config.langue,"Comparaison avec le profil actuel","Comparison with current profile")}</p>
+                <table>
+                  <thead><tr><th scope="col">{tr(config.langue,"Présence des identifiants","Identity membership")}</th><th scope="col">{tr(config.langue,"Bibliothèques","Libraries")}</th><th scope="col">{tr(config.langue,"Jeux","Games")}</th></tr></thead>
+                  <tbody>
+                    <tr><th scope="row">{tr(config.langue,"Dans les deux","In both")}</th><td>{diff.commonLibraries}</td><td>{diff.commonGames}</td></tr>
+                    <tr><th scope="row">{tr(config.langue,"Profil actuel uniquement","Current profile only")}</th><td>{diff.currentOnlyLibraries}</td><td>{diff.currentOnlyGames}</td></tr>
+                    <tr><th scope="row">{tr(config.langue,"Sauvegarde uniquement","Backup only")}</th><td>{diff.backupOnlyLibraries}</td><td>{diff.backupOnlyGames}</td></tr>
+                  </tbody>
+                </table>
+                {#if diff.currentOnlyLibraries || diff.currentOnlyGames}
+                  <p class="aide aide-danger">{tr(config.langue,"Des identifiants du profil actuel sont absents de cette sauvegarde. Une restauration remplace les données, elle ne les fusionne pas.","Some current identities are absent from this backup. Restore replaces data; it does not merge them.")}</p>
+                {/if}
+                {#if diff.fields}
+                  {@const fields = diff.fields}
+                  <details class="settings-disclosure">
+                    <summary>{tr(config.langue,"Détails des jeux communs","Shared game details")} · {fields.changedGames} / {fields.comparedGames} {tr(config.langue,"avec différences","with differences")}</summary>
+                    <p class="aide">{tr(config.langue,"Champs enregistrés comparés uniquement pour les jeux communs. Un jeu peut apparaître dans plusieurs catégories.","Stored fields compared for shared games only. A game can appear in multiple categories.")}</p>
+                    <table>
+                      <thead><tr><th scope="col">{tr(config.langue,"Catégorie","Category")}</th><th scope="col">{tr(config.langue,"Jeux différents","Games with differences")}</th></tr></thead>
+                      <tbody>
+                        {#each [[tr(config.langue,"Favoris et envies","Favorites and wishlist"),fields.favorites],[tr(config.langue,"Statuts, progression et défis","Status, progress and challenges"),fields.progress],[tr(config.langue,"Notes (évaluation)","Ratings"),fields.ratings],[tr(config.langue,"Temps de jeu enregistré","Stored playtime"),fields.playtime],[tr(config.langue,"Références de jaquettes","Cover references"),fields.coverReferences],[tr(config.langue,"Nom, tags, description et commentaire","Name, tags, description and comment"),fields.gameInformation]] as metric}
+                          <tr><th scope="row">{metric[0]}</th><td>{metric[1]}</td></tr>
+                        {/each}
+                      </tbody>
+                    </table>
+                    <p class="aide">{tr(config.langue,"Un champ absent, nul ou explicite peut différer dans une ancienne sauvegarde. Les fichiers d’images, l’historique des sessions et les réglages ne sont pas comparés ici.","Missing, null or explicit fields may differ in older backups. Image bytes, session history and settings are not compared here.")}</p>
+                  </details>
+                  {#if fields.changedGames}<p class="aide aide-danger">{tr(config.langue,"Une restauration peut remplacer ces informations même lorsque les identifiants correspondent.","Restore may replace these details even when identities match.")}</p>{/if}
+                {:else}
+                <p class="aide">{tr(config.langue,"Instantané des identifiants, pas du contenu : notes, statuts, jaquettes et réglages peuvent différer même si tous les identifiants correspondent.","Identity snapshot, not content: notes, statuses, covers and settings may differ even when all identities match.")}</p>
+                {/if}
+              </div>
+            {:else}
+              <p class="aide">{tr(config.langue,"Comparaison du profil non disponible (identifiants, limites ou lecture du profil). Le contrôle ZIP reste indépendant.","Profile comparison unavailable (identities, limits or profile read). ZIP inspection remains independent.")}</p>
+            {/if}
+          </div>
+        {/if}
+        <button class="btn-restaurer" onclick={restaurerSauvegarde} disabled={backupCheckBusy || diagnosticEnCours || restaurationEnCours || sauvegardeEnCours || suppressionEnCours}>
+          {#if restaurationEnCours}<Loader2 size={15} strokeWidth={2.2} class="spin" />{:else}<Upload size={15} strokeWidth={2.2} />{/if}
+          {tr(config.langue, "Restaurer une sauvegarde", "Restore backup")}
+        </button>
+        {#if messageDonnees && dataMessageKind === "restore"}<p class="message-donnees" class:data-error={dataMessageError} role={dataMessageError ? "alert" : "status"}>{messageDonnees}</p>{/if}
+      </div>
+
+      <details class="carte-reglage recovery-center surface-card surface-wide settings-disclosure" aria-busy={diagnosticEnCours}>
+        <summary>{tr(config.langue,"Diagnostic avancé des jaquettes","Advanced cover diagnostics")}{#if diagnosticEnCours} · {tr(config.langue,"Analyse en cours…","Scanning…")}{:else if diagnosticError} · {tr(config.langue,"Erreur","Error")}{:else if diagnostic} · {tr(config.langue,"Rapport disponible","Report available")}{/if}</summary>
+        <div class="settings-disclosure-body">
+        <div class="surface-heading"><span class="surface-emblem gd-emblem" aria-hidden="true"><Database size={21}/></span><div class="surface-copy"><h3>{tr(config.langue, "Data Health · Centre de récupération · Jaquettes", "Data Health · Recovery center · Covers")}</h3><p class="aide">{tr(config.langue, "Diagnostic local en lecture seule", "Local read-only diagnosis")}</p></div></div>
         <p class="aide">{tr(config.langue, "Analyse locale des bibliothèques enregistrées. Aucun fichier ne sera modifié ni supprimé. Les en-têtes sont contrôlés, pas le décodage complet des images.", "Local scan of saved libraries. No file is changed or deleted. Image headers are checked, not full image decoding.")}</p>
-        <button class="btn-sauvegarde" onclick={analyserJaquettes} disabled={diagnosticEnCours || sauvegardeEnCours || restaurationEnCours || suppressionEnCours || confirmationSuppression || restaurationTerminee || suppressionTerminee}>
+        <button class="btn-sauvegarde" onclick={analyserJaquettes} disabled={backupCheckBusy || diagnosticEnCours || sauvegardeEnCours || restaurationEnCours || suppressionEnCours || confirmationSuppression || restaurationTerminee || suppressionTerminee}>
           {#if diagnosticEnCours}<Loader2 size={15} class="spin" />{:else}<Database size={15} />{/if}
           {diagnosticEnCours ? tr(config.langue, "Analyse en cours…", "Scanning…") : tr(config.langue, "Analyser les jaquettes", "Scan covers")}
         </button>
         {#if diagnosticError}<p class="aide aide-danger" role="alert">{tr(config.langue, "Analyse interrompue : ", "Scan stopped: ")}{diagnosticError}</p>{/if}
         {#if diagnostic}
           <p class="aide" role="status">{tr(config.langue, "Instantané à ", "Snapshot at ")}{diagnosticTime} · {diagnostic.games} {tr(config.langue, "jeux", "games")} · {diagnostic.libraries} {tr(config.langue, "bibliothèques", "libraries")}</p>
+          {#if healthSummary}
+            <div class="health-overview" data-health-status={healthSummary.status}>
+              <strong>{healthSummary.status === "review" ? tr(config.langue,"Vérifications conseillées","Review recommended") : healthSummary.status === "empty" ? tr(config.langue,"Aucun jeu analysé","No games scanned") : tr(config.langue,"Aucune anomalie de jaquette signalée","No cover issue reported")}</strong>
+              <small>{tr(config.langue,"Diagnostic limité aux références et aux en-têtes des images ; ne valide ni le contenu complet ni les sauvegardes.","Limited to references and image headers; does not validate full image content or backups.")}</small>
+            </div>
+            <details class="health-share">
+              <summary>{tr(config.langue,"Rapport partageable (compteurs uniquement)","Shareable report (counts only)")}</summary>
+              <p class="aide">{tr(config.langue,"Sans nom de jeu, identifiant, chemin, détail d’erreur ni clé API. Vérifie les compteurs avant partage.","No game names, IDs, paths, error details or API keys. Review counts before sharing.")}</p>
+              <textarea rows="5" readonly aria-label={tr(config.langue,"Rapport de diagnostic expurgé","Redacted diagnostic report")} value={healthShareText}></textarea>
+              <button type="button" class="btn-sauvegarde" onclick={copyHealthSummary}>{tr(config.langue,"Copier le rapport","Copy report")}</button>
+              {#if healthCopyStatus === "copied"}<p role="status" class="aide">{tr(config.langue,"Rapport copié.","Report copied.")}</p>{:else if healthCopyStatus === "failed"}<p role="status" class="aide">{tr(config.langue,"Copie indisponible : sélectionne le texte du rapport.","Copy unavailable: select the report text.")}</p>{/if}
+            </details>
+          {:else}
+            <p class="aide aide-danger" role="status">{tr(config.langue,"Compteurs incohérents : synthèse indisponible. Relance l’analyse.","Inconsistent counters: summary unavailable. Scan again.")}</p>
+          {/if}
           <div class="recovery-stats">
             {#each [[diagnostic.current, tr(config.langue, "Références reconnues", "Recognized references")], [diagnostic.withoutCover, tr(config.langue, "Sans jaquette", "Without cover")], [diagnostic.relocated, tr(config.langue, "Déplacements possibles", "Possible relocations")], [diagnostic.missing, tr(config.langue, "Manquantes", "Missing")], [diagnostic.invalid + diagnostic.unresolved, tr(config.langue, "À vérifier", "To review")], [diagnostic.unreferenced, tr(config.langue, "Non référencées (candidates)", "Unreferenced candidates")]] as metric}
               <div><strong>{metric[0]}</strong><span>{metric[1]}</span></div>
@@ -1224,62 +1422,40 @@
           {/if}
           {#if diagnostic.problemCount > 0}
             <p class="aide">{diagnostic.problemCount} {tr(config.langue, "références à examiner. Les correspondances ne prouvent pas l’identité de l’image.", "references to review. Matches do not prove image identity.")}</p>
+            <div class="recovery-filters">
+              <label>{tr(config.langue,"Type d’anomalie","Issue type")}
+                <select bind:value={diagnosticFilter} onchange={() => diagnosticPage = 0}>
+                  <option value="all">{tr(config.langue,"Toutes les anomalies","All issues")}</option>
+                  {#each ["missing", "invalid", "unresolved", "relocated"] as status}
+                    <option value={status}>{diagnosticLabel(status as RecoveryProblem["status"])}</option>
+                  {/each}
+                </select>
+              </label>
+              <label>{tr(config.langue,"Rechercher dans les détails","Search details")}
+                <input type="search" bind:value={diagnosticQuery} oninput={() => diagnosticPage = 0} placeholder={tr(config.langue,"Jeu ou plateforme","Game or platform")} />
+              </label>
+              <button type="button" class="btn-sauvegarde" onclick={() => { diagnosticFilter = "all"; diagnosticQuery = ""; diagnosticPage = 0; }}>{tr(config.langue,"Réinitialiser les filtres","Reset filters")}</button>
+            </div>
+            <p class="aide" role="status">{filteredIssues.length} / {diagnostic.problems.length} {tr(config.langue,"détails affichables (filtres locaux ; compteurs globaux inchangés)","available details (local filters; global counts unchanged)")}</p>
             <div class="recovery-issues">
-              {#each diagnostic.problems.slice(diagnosticPage * diagnosticPageSize, (diagnosticPage + 1) * diagnosticPageSize) as problem}
+              {#each filteredIssues.slice(diagnosticPage * diagnosticPageSize, (diagnosticPage + 1) * diagnosticPageSize) as problem}
                 <div class="recovery-issue"><strong>{problem.gameName} · {problem.platform}</strong><span>{diagnosticLabel(problem.status)}</span>{#if problem.candidate}<code>{problem.candidate}</code>{/if}</div>
               {/each}
             </div>
-            {#if diagnostic.problems.length > diagnosticPageSize}
+            {#if filteredIssues.length === 0}<p class="aide">{tr(config.langue,"Aucun détail correspondant dans l’échantillon disponible.","No matching detail in the available sample.")}</p>{/if}
+            {#if filteredIssues.length > diagnosticPageSize}
               <div class="recovery-pagination">
                 <button class="btn-sauvegarde" disabled={diagnosticPage === 0} onclick={() => diagnosticPage--}>{tr(config.langue, "Précédent", "Previous")}</button>
-                <span>{diagnosticPage + 1} / {Math.ceil(diagnostic.problems.length / diagnosticPageSize)}</span>
-                <button class="btn-sauvegarde" disabled={(diagnosticPage + 1) * diagnosticPageSize >= diagnostic.problems.length} onclick={() => diagnosticPage++}>{tr(config.langue, "Suivant", "Next")}</button>
+                <span>{diagnosticPage + 1} / {Math.ceil(filteredIssues.length / diagnosticPageSize)}</span>
+                <button class="btn-sauvegarde" disabled={(diagnosticPage + 1) * diagnosticPageSize >= filteredIssues.length} onclick={() => diagnosticPage++}>{tr(config.langue, "Suivant", "Next")}</button>
               </div>
             {/if}
             {#if diagnostic.problemCount > diagnostic.problems.length}<p class="aide">{tr(config.langue, "Détail limité aux 200 premières références ; les compteurs restent globaux.", "Details limited to the first 200 references; counts remain global.")}</p>{/if}
           {/if}
           <p class="aide">{tr(config.langue, "Après sauvegarde, ouvre la fiche du jeu et sélectionne manuellement la bonne image locale. Ne supprime pas les candidates non référencées sur la seule foi de ce rapport. Relance l’analyse après modification.", "After backing up, open the game details and manually select the correct local image. Do not delete unreferenced candidates based solely on this report. Scan again after changes.")}</p>
         {/if}
-      </div>
-
-      <div class="carte-reglage data-operation surface-card" aria-busy={sauvegardeEnCours}>
-        <div class="data-operation-heading"><span class="data-operation-icon"><Download size={21}/></span><div><p class="eyebrow">{tr(config.langue, "Sauvegarde complète", "Full backup")}</p><p class="aide">ZIP · {tr(config.langue,"Données et jaquettes","Data and covers")}</p></div></div>
-        <p class="aide">
-          {tr(config.langue,
-            "Exporte tout le dossier de données (réglages, plateformes, toutes les bibliothèques, jaquettes et historique) en une seule archive. L’export Bibliothèque → Exporter ne couvre qu’une plateforme.",
-            "Exports the whole data folder (settings, platforms, all libraries, covers and history) into one archive. Library → Export only covers one platform."
-          )}
-        </p>
-        <p class="eyebrow">{tr(config.langue, "Mot de passe (optionnel)", "Password (optional)")}</p>
-        <input type="password" placeholder={tr(config.langue, "Laisser vide pour ne pas chiffrer", "Leave empty for no encryption")} bind:value={motDePasseExport} disabled={diagnosticEnCours || sauvegardeEnCours || restaurationEnCours || suppressionEnCours} />
-        <p class="aide">{tr(config.langue, "Choisis un nouveau fichier hors du dossier de données. Le ZIP est relu avant validation ; une sauvegarde existante n’est jamais écrasée.", "Choose a new file outside the data folder. The ZIP is read back before completion; existing backups are never overwritten.")}</p>
-        <p class="aide">
-          {#if motDePasseExport.trim()}
-            {tr(config.langue, "L’archive sera chiffrée (AES-256) — garde ce mot de passe, il ne peut pas être récupéré s’il est perdu.", "The archive will be encrypted (AES-256) — keep this password safe, it cannot be recovered if lost.")}
-          {:else}
-            {tr(config.langue, "Aucun mot de passe : l’archive ne sera pas chiffrée.", "No password: the archive will not be encrypted.")}
-          {/if}
-        </p>
-        <button class="btn-sauvegarde" onclick={exporterSauvegarde} disabled={diagnosticEnCours || sauvegardeEnCours || restaurationEnCours || suppressionEnCours}>
-          {#if sauvegardeEnCours}<Loader2 size={15} strokeWidth={2.2} class="spin" />{:else}<Download size={15} strokeWidth={2.2} />{/if}
-          {sauvegardeEnCours ? tr(config.langue,"Sauvegarde en cours…","Backup in progress…") : tr(config.langue, "Créer une sauvegarde", "Create backup")}
-        </button>
-        {#if messageDonnees && dataMessageKind === "backup"}<p class="message-donnees" class:data-error={dataMessageError} role={dataMessageError ? "alert" : "status"}>{messageDonnees}</p>{/if}
-      </div>
-
-      <div class="carte-reglage data-operation surface-card" aria-busy={restaurationEnCours}>
-        <div class="data-operation-heading"><span class="data-operation-icon"><Upload size={21}/></span><div><p class="eyebrow">{tr(config.langue, "Restauration", "Restore")}</p><p class="aide">{tr(config.langue,"Validation et récupération","Validation and recovery")}</p></div></div>
-        <p class="aide aide-danger">
-          ⚠️ {tr(config.langue, "Le ZIP est contrôlé et extrait à part avant remplacement. Les anciennes données sont conservées comme copie de récupération. Redémarre l’application après restauration.", "The ZIP is checked and extracted separately before replacement. Previous data is preserved for recovery. Restart the app after restoration.")}
-        </p>
-        <p class="eyebrow">{tr(config.langue, "Mot de passe (optionnel — seulement si l’archive en avait un)", "Password (optional — only if the archive had one)")}</p>
-        <input type="password" placeholder={tr(config.langue, "Laisser vide si l’archive n’est pas chiffrée", "Leave empty if the archive is not encrypted")} bind:value={motDePasseImport} disabled={diagnosticEnCours || restaurationEnCours || sauvegardeEnCours || suppressionEnCours} />
-        <button class="btn-restaurer" onclick={restaurerSauvegarde} disabled={diagnosticEnCours || restaurationEnCours || sauvegardeEnCours || suppressionEnCours}>
-          {#if restaurationEnCours}<Loader2 size={15} strokeWidth={2.2} class="spin" />{:else}<Upload size={15} strokeWidth={2.2} />{/if}
-          {tr(config.langue, "Restaurer une sauvegarde", "Restore backup")}
-        </button>
-        {#if messageDonnees && dataMessageKind === "restore"}<p class="message-donnees" class:data-error={dataMessageError} role={dataMessageError ? "alert" : "status"}>{messageDonnees}</p>{/if}
-      </div>
+        </div>
+      </details>
 
       <div class="carte-reglage zone-danger surface-wide">
         <p class="eyebrow danger">⚠️ {tr(config.langue, "Zone de danger", "Danger zone")}</p>
@@ -1289,7 +1465,7 @@
             "Deletes all GameDraw data: games, platforms, history, achievements, settings and downloaded covers. This cannot be undone — export a backup first if needed."
           )}
         </p>
-        <button class="btn-danger" disabled={diagnosticEnCours || restaurationEnCours || sauvegardeEnCours || suppressionEnCours} onclick={() => { confirmationSuppression = true; saisieSuppression = ""; messageDonnees = null; }}>
+        <button class="btn-danger" disabled={backupCheckBusy || diagnosticEnCours || restaurationEnCours || sauvegardeEnCours || suppressionEnCours} onclick={() => { confirmationSuppression = true; saisieSuppression = ""; messageDonnees = null; }}>
           <Trash2 size={15} strokeWidth={2.2} />
           {tr(config.langue, "Supprimer toutes les données…", "Delete all data…")}
         </button>
@@ -1316,27 +1492,15 @@
         <p class="eyebrow">{tr(config.langue, "Retours et suggestions", "Feedback and suggestions")}</p>
         <button type="button" class="gd-empty-action" onclick={() => void openUrl("https://github.com/FaboulousSan/GameDraw/issues").catch(() => {})}>{tr(config.langue, "Signaler un problème sur GitHub", "Report an issue on GitHub")}</button>
       </div>
-      <div class="carte-reglage" data-settings-wide aria-label={tr(config.langue, "Journal des changements", "Changelog")}>
-        <p class="eyebrow">{tr(config.langue, "Nouveautés — GameDraw 1.0.9", "What's new — GameDraw 1.0.9")}</p>
-        <ul class="gd-release-notes">
-          <li>{tr(config.langue, "Ambiance de Noël : neige, sapin, guirlande et trois révélations saisonnières.", "Christmas atmosphere: snow, tree, festive lights and three seasonal reveals.")}</li>
-          <li>{tr(config.langue, "A04 — Material Studio : galerie et matériaux par zone, largeur adaptative conservée. Version de développement.", "A04 — Material Studio: gallery and per-zone materials, adaptive width preserved. Development build.")}</li>
-          <li>{tr(config.langue, "A02 — Performance Engine : profils FX, budgets de rendu et arrêt hors écran. Version de développement.", "A02 — Performance Engine: FX profiles, rendering budgets and offscreen cancellation. Development build.")}</li>
-          <li>{tr(config.langue, "Notifications Windows : identité portable explicite, test natif et notifications intégrées satinées.", "Windows notifications: explicit portable identity, native test and satin in-app notifications.")}</li>
-          <li>{tr(config.langue, "Transition T1 : choix Portable, NSIS ou MSI et téléchargement vérifié SHA-256 ; reflet miroir au démarrage.", "T1 transition: Portable, NSIS or MSI selection and SHA-256 verified download; startup mirror sweep.")}</li>
-          <li>{tr(config.langue, "T2C2 : écritures ordonnées, fichiers temporaires synchronisés et confirmations satinées.", "T2C2: ordered writes, synced temporary files and satin confirmations.")}</li>
-          <li>{tr(config.langue, "T2C1 : validation cryptographique des releases, qualification updater isolée et cartes satinées.", "T2C1: cryptographic release validation, isolated updater qualification and satin cards.")}</li>
-          <li>{tr(config.langue, "T2B : reflet miroir ralenti, migration Tauri 2.12 préparée séparément.", "T2B: slower startup mirror, separate Tauri 2.12 migration preparation.")}</li>
-          <li>{tr(config.langue, "T2A : détection native MSI/NSIS, contrôle du fichier téléchargé et rail animé. Installation signée en préparation.", "T2A: native MSI/NSIS detection, cached file validation and animated navigation rail. Signed installation in preparation.")}</li>
-          <li>{tr(config.langue, "Catalogue et Importer réunis dans « Importer des jeux », avec aperçu et confirmation avant chaque ajout.", "Catalog and Import unified under ‘Import games’, with preview and confirmation before adding.")}</li>
-          <li>{tr(config.langue, "SteamGridDB sans clé : aperçu de l’image et confirmation avant téléchargement.", "SteamGridDB without a key: preview artwork before downloading and applying.")}</li>
-          <li>{tr(config.langue, "Menu contextuel sur les jaquettes : modifier, image locale, SteamGridDB et retrait confirmé.", "Cover right-click menu: edit, local file, SteamGridDB and confirmed removal.")}</li>
-          <li>{tr(config.langue, "Lancement du site SteamGridDB dans le navigateur par défaut (permissions Tauri corrigées).", "SteamGridDB website opens in the default browser (fixed Tauri permissions).")}</li>
-          <li>{tr(config.langue, "Confirmation d’import claire et bouton pour fermer l’atelier après application.", "Explicit success message and button to close the cover studio.")}</li>
-          <li>{tr(config.langue, "Paramétrage du dépôt GitHub masqué ; seuls les réglages utiles restent affichés.", "GitHub repository editor is hidden; user-facing update settings remain.")}</li>
-          <li>{tr(config.langue, "Atelier de jaquettes repositionné au-dessus de la fiche pour éviter le contenu coupé.", "Cover studio is no longer clipped by the game-details dialog.")}</li>
-          <li>{tr(config.langue, "Version, README FR/EN et documentation DEV-HUB mis à jour.", "Updated version, FR/EN readmes and DEV-HUB documentation.")}</li>
-        </ul>
+      <div class="carte-reglage" data-settings-wide>
+        <p class="eyebrow">{tr(config.langue, "Historique des versions", "Release history")}</p>
+        <button type="button" class="gd-empty-action" onclick={openReleaseHistory}>
+          {tr(config.langue, "Voir les nouveautés sur GitHub", "View release notes on GitHub")} ↗
+        </button>
+        {#if releaseLinkFailed}
+          <p role="status" class="aide">{tr(config.langue, "Ouverture impossible. Copiez ce lien dans votre navigateur.", "Could not open GitHub. Copy this link into your browser.")}</p>
+          <code class="release-address">{releaseHistoryUrl}</code>
+        {/if}
       </div>
 
       <div class="carte-reglage">
@@ -1352,6 +1516,8 @@
         <p class="eyebrow">{tr(config.langue, "Créateur", "Creator")}</p>
         <p class="credit-createur">{APP_CREATOR}</p>
         <p class="aide">{config.langue === "en" ? APP_COPYRIGHT_EN : APP_COPYRIGHT}</p>
+        <h3 class="settings-section-title">{tr(config.langue,"Contributeurs et retours utilisateurs","Contributors and user feedback")}</h3>
+        <p><strong>Oll-PC</strong> · {tr(config.langue,"Tests et retours d’expérience GitHub","Testing and GitHub feedback")}</p>
       </div>
 
       <div class="carte-reglage">
@@ -1417,6 +1583,18 @@
 {/if}
 
 <style>
+  .carte-reglage.settings-disclosure { display:block; }
+  .settings-disclosure > summary { cursor:pointer; font-weight:650; color:var(--text); overflow-wrap:anywhere; }
+  .settings-disclosure > summary:focus-visible { outline:2px solid var(--accent); outline-offset:3px; border-radius:4px; }
+  .settings-disclosure-body { display:grid; gap:12px; min-width:0; margin-top:12px; }
+  .advanced-draw > summary { cursor:pointer; font-weight:650; color:var(--text); }
+  .advanced-draw > .carte-reglage { margin-top:12px; min-width:0; }
+  .health-overview { display:grid; gap:5px; border:1px solid var(--border); border-radius:10px; padding:10px 12px; background:var(--input); }
+  .health-overview small { color:var(--muted); line-height:1.45; }
+  .health-share { border:1px solid var(--border); border-radius:10px; padding:10px 12px; }
+  .health-share summary { cursor:pointer; font-weight:600; }
+  .health-share textarea { display:block; box-sizing:border-box; width:100%; margin:8px 0; resize:vertical; font-family:monospace; color:var(--text); background:var(--input); border:1px solid var(--border); border-radius:6px; padding:8px; }
+
   .fx-budget-panel { display:grid; gap:10px; padding:14px; margin-block:12px; border:1px solid var(--border); border-radius:var(--radius-sm); background:var(--card); }
   .fx-budget-panel select { min-width:0; width:100%; min-height:36px; }
   .fx-budget-panel select:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
@@ -1441,6 +1619,11 @@
   .gd-garland-choice .aide { margin:0; }
   .gd-garland-controls { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,140px),1fr)); gap:8px; min-width:0; }
   .gd-garland-controls > div { min-width:0; }
+  .gd-garland-brightness { grid-column:1/-1; display:grid; gap:5px; }
+  .gd-garland-brightness-heading,.gd-garland-brightness-scale { display:flex; justify-content:space-between; align-items:center; gap:12px; font-size:.8rem; color:var(--muted); }
+  .gd-garland-brightness-heading output { color:var(--text); font-weight:700; font-variant-numeric:tabular-nums; }
+  .gd-garland-brightness input { width:100%; min-width:0; accent-color:var(--accent); cursor:pointer; }
+  .gd-garland-brightness input:focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
   .gd-garland-label { margin:0 0 5px; font-size:.78rem; font-weight:600; color:var(--text); }
   .gd-garland-summary { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; padding:8px; border:1px solid var(--border); border-radius:8px; color:var(--text); font-size:.75rem; }
    .gd-garland-swatches { display:block; width:100%; min-width:0; max-width:320px; height:auto; }
@@ -1457,7 +1640,6 @@
     background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 12%, var(--surface)), var(--surface));
   }
   .apropos-entete > div:last-child { min-width:0; overflow-wrap:anywhere; }
-  @media(min-width:1250px) { .gd-release-notes { grid-template-columns:repeat(2,minmax(0,1fr)); column-gap:28px; } }
   .apropos-entete { display: flex; align-items: center; gap: var(--space-3); }
   .apropos-logo {
     width: 52px; height: 52px; display: grid; place-items: center;
@@ -1845,23 +2027,16 @@
   .recovery-issues { display: grid; gap: 6px; }
   .recovery-issue { display: grid; gap: 4px; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); overflow-wrap: anywhere; min-width: 0; }
   .recovery-issue code { font-size: .75rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .recovery-filters { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
+  .recovery-filters label { flex: 1 1 180px; display: grid; gap: 5px; font-size: .8rem; min-width: 0; }
+  .recovery-filters :is(select,input) { width: 100%; box-sizing: border-box; min-height: 36px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--input); color: var(--text); padding: 6px 9px; font: inherit; }
+  .recovery-filters :is(select,input,button):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .recovery-pagination { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 
   .aide-danger {
     color: var(--danger);
     font-size: 0.82rem;
     margin: 0;
-  }
-  .aide-danger code {
-    background: color-mix(in srgb, var(--danger) 18%, transparent);
-    padding: 1px 6px;
-    border-radius: 4px;
-    font-family: var(--font-mono, monospace);
-  }
-  .actions-danger {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
   }
   .btn-danger {
     display: flex;
@@ -1880,16 +2055,6 @@
   .btn-danger:disabled {
     opacity: 0.45;
     cursor: not-allowed;
-  }
-  .btn-annuler {
-    background: transparent;
-    color: var(--studio-muted, var(--muted));
-    border: 1px solid var(--border);
-    border-radius: var(--radius-sm);
-    padding: 8px 14px;
-    font-family: var(--font-body);
-    font-size: 0.85rem;
-    cursor: pointer;
   }
 
   .btn-sgdb-action {
@@ -2147,7 +2312,6 @@
   .data-success-ring { position:absolute; inset:0; width:100%; height:100%; opacity:.65; pointer-events:none; }
   @media (prefers-reduced-motion:reduce), (forced-colors:active) { dialog.gd-delete-overlay[open] { animation:none; } .data-success-ring { display:none; } }
   @media (forced-colors:active) { .data-operation-icon, .message-donnees, dialog.gd-delete-overlay { border-color:CanvasText; } }
-  .gd-release-notes { margin:0; padding-left:18px; color:var(--text); display:grid; gap:8px; font-size:.86rem; line-height:1.5; }
 
   /* T8O — Crystal Motion Studio. Decoration only; the engine owns its stage. */
   .motion-studio { display:grid; gap:12px; min-width:0; }
@@ -2446,9 +2610,16 @@
   .connection-workbench .settings-key-row input { flex:1 1 0; }
   .connection-workbench .settings-key-row button { flex:none; }
   .connection-label { font-size:.8rem; font-weight:600; color:var(--studio-text,var(--text)); }
+  .connection-credentials { grid-column:1 / -1; }
+  .connection-credentials > .surface-workbench { margin-top:var(--space-3); }
   .connection-help { min-width:0; overflow-wrap:anywhere; }
   .connection-help summary { cursor:pointer; padding:6px 0; font-size:.8rem; color:var(--studio-text,var(--text)); }
   .connection-help summary:focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
   .connection-help[open] .aide { margin-top:8px; }
   .settings-hero-emblem { border:1px solid var(--border); overflow:hidden; }
+  .backup-comparison { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--border, #80808044); min-width: 0; }
+  .backup-comparison table { width: 100%; border-collapse: collapse; table-layout: auto; font-size: .85rem; }
+  .backup-comparison th, .backup-comparison td { padding: .45rem .35rem; border-bottom: 1px solid var(--border, #80808044); text-align: left; overflow-wrap: anywhere; }
+  .backup-comparison td, .backup-comparison thead th:not(:first-child) { text-align: right; font-variant-numeric: tabular-nums; }
+  .release-address { user-select:text; overflow-wrap:anywhere; font-size:.84rem; }
 </style>

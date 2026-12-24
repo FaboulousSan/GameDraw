@@ -5,16 +5,21 @@ export const updateDownloadState = createDownloadController({
   listen: handler => listen<DownloadEvent>("gamedraw:update-download-progress", event => handler(event.payload)),
   download: ({repository, tag, assetName, digest, size, channel}, requestId) => invoke<string>("github_release_download", {repository, tag, assetName, expectedDigest: digest, expectedSize: size, channel, requestId}),
 });
+import type { BackupInspection } from "./backup-inspection";
 import type { RecoveryReport } from "./recovery-report";
 import type { AppConfig, Badges, DrawSession, GameLibrary, Historique, Platform } from "./types";
 import { migrate } from "./migrations";
 import { WriteQueue, jsonSnapshot } from "./write-queue.mjs";
-import { createCoverReadPool } from "./cover-read-pool.mjs";
+import { createCoverReadPool, bindCoverReadVisibility } from "./cover-read-pool.mjs";
 import { enqueueDrawCommit } from "./draw-commit.mjs";
 
 const writes = new WriteQueue();
 const coverReads = createCoverReadPool(path => invoke<string>("read_cover_data_url", { path }));
+export const coverReadDiagnostics = () => coverReads.diagnostics();
+export const installCoverReadVisibility = (doc: Document) => bindCoverReadVisibility(coverReads, doc);
 export const persistenceStatus = () => writes.status();
+export const closePersistenceStatus = () => writes.closeStatus();
+export const registerCloseListener = () => invoke<boolean>("register_close_listener");
 export const finishWindowClose = (quit: boolean, failedSaves: string[], sealed: boolean) =>
   writes.whenClosing(() => invoke<void>("finish_window_close", { quit }), failedSaves, sealed);
 export const checkPersistence = () => writes.check();
@@ -149,6 +154,8 @@ export const api = {
 
   inspectLibraryRecovery: () => writes.backup(() => invoke<RecoveryReport>("inspect_library_recovery")),
 
+  inspectBackup: (sourcePath: string, password?: string) => writes.backup(() => invoke<BackupInspection>("inspect_backup", { sourcePath, password: password || null })),
+
   exportBackup: (destPath: string, password?: string) => writes.backup(() => invoke<void>("export_backup", { destPath, password: password || null })),
   /** Restauration par staging ; les données précédentes restent en copie
    * à côté du dossier actif. Un redémarrage est requis après réussite. */
@@ -170,6 +177,7 @@ export const api = {
   steamgriddbSearch: (apiKey: string, query: string) => invoke<RawgGame[]>("steamgriddb_search", { apiKey, query }),
 
   /** HF5 — SteamGridDB : recherche de jeux puis galerie paginée, sans WebView tierce. */
+  steamgriddbOpenedGridPage: () => invoke<string>("steamgriddb_opened_grid_page"),
   steamgriddbPublicGridImage: (pageUrl: string) => invoke<string>("steamgriddb_public_grid_image", { pageUrl }),
   steamgriddbGames: (apiKey: string, query: string) => invoke<SteamGridGame[]>("steamgriddb_games", { apiKey, query }),
   steamgriddbArtworks: (apiKey: string, gameId: number, format: SteamGridFormat, page: number) =>

@@ -382,6 +382,8 @@ pub struct Platform {
     pub id: String,
     pub nom: String,
     pub actif: bool,
+    #[serde(rename = "visibilityChosen", default, skip_serializing_if = "Option::is_none")]
+    pub visibility_chosen: Option<bool>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -646,6 +648,16 @@ mod persistence_tests {
         assert!(loaded.draw_manual_stop);
     }
     #[test]
+    fn platform_visibility_choice_roundtrip_and_legacy_compatibility() {
+        let legacy: Platform = serde_json::from_str(r#"{"id":"switch","nom":"Switch","actif":true}"#).unwrap();
+        assert_eq!(legacy.visibility_chosen, None);
+        assert!(serde_json::to_value(&legacy).unwrap().get("visibilityChosen").is_none());
+        let explicit: Platform = serde_json::from_str(r#"{"id":"switch","nom":"Switch","actif":true,"visibilityChosen":true}"#).unwrap();
+        assert_eq!(explicit.visibility_chosen, Some(true));
+        assert_eq!(serde_json::to_value(&explicit).unwrap()["visibilityChosen"], serde_json::Value::Bool(true));
+    }
+
+    #[test]
     fn q76_launch_preferences_and_igdb_roundtrip() {
         let mut legacy = serde_json::to_value(AppConfig::default()).unwrap();
         legacy["drawManualStop"] = serde_json::json!(true);
@@ -664,6 +676,16 @@ mod persistence_tests {
         assert!(!saved.sources_cover_actives.igdb);
     }
     #[test]
+    fn snow_accumulation_roundtrips_without_schema_change() {
+        for enabled in [true, false] {
+            let mut cfg = AppConfig::default();
+            let value = serde_json::json!({"snow":true,"snowAccumulation":enabled});
+            cfg.christmas = Some(value.clone());
+            let loaded: AppConfig = serde_json::from_value(serde_json::to_value(cfg).unwrap()).unwrap();
+            assert_eq!(loaded.christmas,Some(value));
+        }
+    }
+    #[test]
     fn christmas_preferences_survive_native_config_roundtrip() {
         let mut cfg = AppConfig::default();
         assert_eq!(cfg.christmas, None);
@@ -671,6 +693,16 @@ mod persistence_tests {
         cfg.christmas = Some(value.clone());
         let loaded: AppConfig = serde_json::from_value(serde_json::to_value(&cfg).unwrap()).unwrap();
         assert_eq!(loaded.christmas, Some(value));
+    }
+    #[test]
+    fn custom_garland_brightness_survives_native_config_roundtrip() {
+        let mut cfg = AppConfig::default();
+        for percent in 0..=100 {
+            let value = serde_json::json!({"garlandIntensity":"bright","garlandBrightness":percent,"garlandAnimated":false});
+            cfg.christmas = Some(value.clone());
+            let loaded: AppConfig = serde_json::from_slice(&serde_json::to_vec(&cfg).unwrap()).unwrap();
+            assert_eq!(loaded.christmas,Some(value));
+        }
     }
     #[test]
     fn fx_profile_survives_native_config_roundtrip() {

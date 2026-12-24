@@ -22,6 +22,7 @@ export function createCloseGuard({ busy, inspect, sessionActive, confirm, finish
       const latest = inspect();
       if (latest.pending || (latest.sealed && !state.sealed) ||
           latest.failedSaves.some(key => !state.failedSaves.includes(key)) ||
+          (latest.failedSaves.length > 0 && latest.failureRevision !== state.failureRevision) ||
           (!session && sessionActive())) { blocked('busy'); return false; }
       await finish(quit, state.failedSaves, state.sealed);
       return true;

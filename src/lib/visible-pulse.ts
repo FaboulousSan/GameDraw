@@ -8,9 +8,15 @@ function mountPulse(node: HTMLElement) {
   const forced = view.matchMedia('(forced-colors: active)');
   const observed = new Set<Element>();
   const visible = new Set<Element>();
+  const painted = new Set<Element>();
   let disposed = false;
   const allowed = () => !doc.hidden && !motion.matches && !forced.matches;
-  const paint = (badge: Element) => badge.toggleAttribute('data-pulse-visible', allowed() && visible.has(badge));
+  const paint = (badge: Element) => {
+    const next = allowed() && visible.has(badge);
+    if (next === painted.has(badge)) return;
+    if (next) painted.add(badge); else painted.delete(badge);
+    badge.toggleAttribute('data-pulse-visible', next);
+  };
   const intersection = new IntersectionObserver(entries => {
     if (disposed) return;
     for (const entry of entries) {
@@ -30,6 +36,7 @@ function mountPulse(node: HTMLElement) {
       intersection.unobserve(badge);
       observed.delete(badge);
       visible.delete(badge);
+      painted.delete(badge);
       badge.removeAttribute('data-pulse-visible');
     }
   };
@@ -39,7 +46,7 @@ function mountPulse(node: HTMLElement) {
     for (const badge of observed) if (!next.has(badge)) setObserved(badge, false);
     for (const badge of next) setObserved(badge, true);
   };
-  const refresh = () => { if (!disposed) for (const badge of observed) paint(badge); };
+  const refresh = () => { if (!disposed) for (const badge of visible) paint(badge); };
   // Cover decoding and text updates do not alter the set of animated badges.
   const selector = '.badge-statut.pulse';
   const affectsBadges = (record: MutationRecord) => {
@@ -79,7 +86,7 @@ function mountPulse(node: HTMLElement) {
     doc.removeEventListener('visibilitychange', refresh);
     motion.removeEventListener('change', refresh); forced.removeEventListener('change', refresh);
     for (const badge of observed) badge.removeAttribute('data-pulse-visible');
-    observed.clear(); visible.clear();
+    observed.clear(); visible.clear(); painted.clear();
   } };
 }
 

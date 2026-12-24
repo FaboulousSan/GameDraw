@@ -3,11 +3,12 @@
   import { api } from "./api";
   import { classifyCoverSource } from "./cover-source";
 
-  let { path, alt, variant = "card", ambient = true }: {
+  let { path, alt, variant = "card", ambient = true, finish = "neutral" }: {
     path: string | null;
     alt: string;
     variant?: "card" | "detail" | "result" | "preview";
     ambient?: boolean;
+    finish?: "neutral" | "preference";
   } = $props();
   // Associer les états au chemin courant : un téléchargement asynchrone d'une
   // ancienne jaquette ne doit jamais remplacer/masquer la suivante.
@@ -76,7 +77,7 @@
 </script>
 
 {#if src && !failed}
-  <span class="gamedraw-cover-frame" class:card={variant === "card"} class:result={variant === "result"} class:preview={variant === "preview"} class:detail={variant === "detail"} class:static-matte={!ambient}>
+  <span class="gamedraw-cover-frame" class:card={variant === "card"} class:result={variant === "result"} class:preview={variant === "preview"} class:detail={variant === "detail"} class:static-matte={!ambient} class:ice-eligible={finish === "preference"}>
     <!-- Remplissage visuel purement décoratif : seule cette copie est floutée/recadrée.
          L'image originale au premier plan reste TOUJOURS intégralement visible. -->
     {#if ambient && (variant === "detail" || variant === "result")}

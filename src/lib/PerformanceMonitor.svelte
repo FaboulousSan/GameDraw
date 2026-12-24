@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
+  import CoverReadDiagnostics from './CoverReadDiagnostics.svelte';
   import { invoke } from '@tauri-apps/api/core';
   import { Activity, Gauge, Cpu, MemoryStick, Monitor } from '@lucide/svelte';
   import { createPerformanceMonitor, type MonitorState, type NativeSample } from './performance-monitor';
@@ -7,12 +8,12 @@
   import { tr, type LangueApp } from './i18n';
   let { langue, profile }: { langue: LangueApp; profile: FxPerformanceProfile } = $props();
   let expanded = $state(false);
-  let state = $state<MonitorState>({ phase: 'idle' });
+  let monitorState = $state<MonitorState>({ phase: 'idle' });
   let sampledProfile = $state<FxPerformanceProfile | null>(null);
   const budget = $derived(fxBudget(profile));
   const profileLabels = { classic: ['Classic 1.0.8', 'Classic 1.0.8'], eco: ['Éco','Eco'], balanced: ['Équilibré','Balanced'], premium: ['Premium','Premium'], ultra: ['Ultra','Ultra'] } as const;
   const profileLabel = $derived(tr(langue, profileLabels[profile][0], profileLabels[profile][1]));
-  const result = $derived(state.phase === 'done' ? state.result : null);
+  const result = $derived(monitorState.phase === 'done' ? monitorState.result : null);
   let controller: ReturnType<typeof createPerformanceMonitor> | null = null;
   function start() {
     if (!expanded || document.hidden) return;
@@ -22,15 +23,15 @@
       delay: (cb, ms) => window.setTimeout(cb, ms), cancelDelay: id => clearTimeout(id),
       visibility: cb => { document.addEventListener('visibilitychange', cb); return () => document.removeEventListener('visibilitychange', cb); },
       native: () => invoke<NativeSample>('performance_snapshot'),
-    }, next => { state = next; });
+    }, next => { monitorState = next; });
     if (controller.start()) sampledProfile = profile;
   }
   function toggle() {
     expanded = !expanded;
-    if (!expanded) { controller?.stop(); state = { phase: 'idle' }; sampledProfile = null; }
+    if (!expanded) { controller?.stop(); monitorState = { phase: 'idle' }; sampledProfile = null; }
   }
   // Never mix readings of different profiles. No timer or observer is created here.
-  $effect(() => { if (sampledProfile !== null && sampledProfile !== profile) { controller?.stop(); state = { phase: 'idle' }; sampledProfile = null; } });
+  $effect(() => { if (sampledProfile !== null && sampledProfile !== profile) { controller?.stop(); monitorState = { phase: 'idle' }; sampledProfile = null; } });
   onDestroy(() => controller?.destroy());
   function num(v: number | null | undefined, digits = 1) { return v == null ? '—' : v.toLocaleString(langue, { maximumFractionDigits: digits, minimumFractionDigits: digits }); }
 </script>
@@ -44,9 +45,9 @@
     <div id="gd-perf-body" class="perf-body">
       <p class="perf-hint">{tr(langue,'Mesure de 5 secondes, à lancer manuellement. Tu peux lancer un aperçu FX pendant le test. La mesure elle-même sollicite le moteur de rendu.','Start a five-second measurement manually. You can play an FX preview during the test. Measurement itself wakes the renderer.')}</p>
       <div class="perf-actions">
-        <button type="button" class="perf-primary" disabled={state.phase === 'running'} onclick={start}>{tr(langue,'Mesurer 5 s','Measure 5 s')}</button>
-        <button type="button" class="perf-secondary" disabled={state.phase !== 'running'} onclick={() => controller?.stop()}>{tr(langue,'Arrêter','Stop')}</button>
-        <span class="perf-state" role="status">{state.phase === 'running' ? tr(langue,'Mesure en cours…','Measuring…') : state.phase === 'done' ? tr(langue,'Mesure terminée','Measurement complete') : state.phase === 'cancelled' ? tr(langue,'Mesure annulée','Measurement cancelled') : tr(langue,'Au repos','Idle')}</span>
+        <button type="button" class="perf-primary" disabled={monitorState.phase === 'running'} onclick={start}>{tr(langue,'Mesurer 5 s','Measure 5 s')}</button>
+        <button type="button" class="perf-secondary" disabled={monitorState.phase !== 'running'} onclick={() => controller?.stop()}>{tr(langue,'Arrêter','Stop')}</button>
+        <span class="perf-state" role="status">{monitorState.phase === 'running' ? tr(langue,'Mesure en cours…','Measuring…') : monitorState.phase === 'done' ? tr(langue,'Mesure terminée','Measurement complete') : monitorState.phase === 'cancelled' ? tr(langue,'Mesure annulée','Measurement cancelled') : tr(langue,'Au repos','Idle')}</span>
       </div>
       <div class="perf-grid">
         <div class="perf-metric"><Cpu size={18}/><span>CPU · {tr(langue,'processus Rust','Rust process')}</span><strong>{num(result?.native?.cpuPercent)}{result?.native?.cpuPercent != null ? ' %' : ''}</strong><small>{tr(langue,'Capacité CPU logique totale','Total logical CPU capacity')}</small></div>
@@ -56,6 +57,7 @@
       </div>
       <div class="perf-budget"><strong>{tr(langue,'Budget FX actif','Active FX budget')} · {profileLabel}</strong><span>{budget.fps} FPS max. · {budget.maxPixels.toLocaleString(langue)} px · DPR ≤ {budget.maxDpr}</span></div>
       <p class="perf-hint">{tr(langue,'GPU et processus WebView2 : non mesurés ici. Utilise le Gestionnaire des tâches ou le script Windows de qualification pour mesurer l’arbre de processus complet.','GPU and WebView2 processes: not measured here. Use Task Manager or the Windows qualification script to measure the full process tree.')}</p>
+      <CoverReadDiagnostics {langue}/>
       {#if result}
         <p class="perf-hint">{tr(langue,'Durée observée','Observed duration')}: {num(result.render.elapsedMs / 1000, 2)} s · {result.render.callbacks} callbacks{result.native ? ` · PID ${result.native.pid}` : ''}. {#if !result.native}{tr(langue,'Compteurs natifs indisponibles.','Native counters unavailable.')}{/if}</p>
       {/if}

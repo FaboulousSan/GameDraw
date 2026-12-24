@@ -1,8 +1,9 @@
 <script lang="ts">
+  import { modalWindowDrag } from "./native-modal-drag";
   import { createSettingsSaveTracker, type SettingsSaveStatus } from "./settings-save";
   import { parsePlayHours, challengeSummary } from "./game-detail";
   import { drawResultMotion } from "./theme-motion.mjs";
-  import { motionDuration } from "./ui-motion";
+  import { motionDuration, detailControlMotion, saveConfirmationMotion } from "./ui-motion";
   import { accentForeground } from "./themes";
   import { sameCoverSearch, type CoverSearchIdentity } from "./cover-source";
   import CoverImage from "./CoverImage.svelte";
@@ -13,7 +14,7 @@
   import { effectiveMaterial } from "./materials";
   import MenuContextuel from "./MenuContextuel.svelte";
   import type { ActionMenu } from "./menu-contextuel";
-  import { Trash2, X, FolderOpen, Search, Loader2, Heart, Plus, ListChecks, SquareCheck, Square, Award, ExternalLink, Pencil, Check, Download } from "@lucide/svelte";
+  import { Trash2, X, FolderOpen, Search, Loader2, Heart, Plus, ListChecks, SquareCheck, Square, Award, ExternalLink, Pencil, Check, Download, AlertTriangle, Clock } from "@lucide/svelte";
   import { fly } from "svelte/transition";
   import { onMount } from "svelte";
   import { open } from "@tauri-apps/plugin-dialog";
@@ -55,6 +56,12 @@
   let alive = true;
   let gameSaveState = $state<SettingsSaveStatus>("idle");
   let configSaveState = $state<SettingsSaveStatus>("idle");
+  const detailMotionEnabled = $derived(config.fxPerformanceProfile !== "eco");
+  const detailSaveStatus = $derived<SettingsSaveStatus>(
+    gameSaveState === "error" || configSaveState === "error" ? "error" :
+    gameSaveState === "saving" || configSaveState === "saving" ? "saving" :
+    gameSaveState === "saved" || configSaveState === "saved" ? "saved" : "idle"
+  );
   let hoursInvalid = $state(false);
   const progress = $derived(challengeSummary(game.defis));
   const gameWrites = createSettingsSaveTracker(
@@ -71,11 +78,10 @@
     hoursInvalid = !parsed.ok;
     if (parsed.ok) saveDetails({ heuresJouees: parsed.value });
   }
-  let pulseFrame: number | null = null;
   onMount(() => {
     // L'API top-layer échappe à la barre intégrée et au scroll de la fiche.
     ficheDialog.showModal();
-    return () => { alive = false; if (pulseTimeout !== null) clearTimeout(pulseTimeout); if (pulseFrame !== null) cancelAnimationFrame(pulseFrame); gameWrites.dispose(); configWrites.dispose(); if (ficheDialog?.open) ficheDialog.close(); };
+    return () => { alive = false; gameWrites.dispose(); configWrites.dispose(); if (ficheDialog?.open) ficheDialog.close(); };
   });
 
   // svelte-ignore state_referenced_locally -- intentionnel : valeur de
@@ -164,8 +170,6 @@
   let sgdbPanelOpen = $state(false);
   let studioSource = $state<"steam" | "steamgriddb" | "igdb">("steam");
   let coverMenu = $state<{ x: number; y: number; actions: ActionMenu[] } | null>(null);
-  let pulseNote = $state(false);
-  let pulseTimeout: ReturnType<typeof setTimeout> | null = null;
   let nouveauDefi = $state("");
   let urlCollee = $state("");
 
@@ -175,11 +179,6 @@
   }
   function majNote(note: number) {
     saveDetails({ note: note === game.note ? 0 : note }); // re-cliquer sur la même étoile efface la note
-    pulseNote = false;
-    if (pulseTimeout) clearTimeout(pulseTimeout);
-    if (pulseFrame !== null) cancelAnimationFrame(pulseFrame);
-    pulseFrame = requestAnimationFrame(() => { pulseFrame = null; if (alive) pulseNote = true; });
-    pulseTimeout = setTimeout(() => (pulseNote = false), 300);
   }
 
   function ajouterDefiLocal() {
@@ -222,19 +221,20 @@
 
   // HF5 : recherche SteamGridDB dans un vrai atelier interne qui reste ouvert
   // même sans clé API. Aucune nouvelle WebView ni fermeture automatique.
-  function chercherSteamGridDB() {
+  function ouvrirAtelier(source: "steam" | "steamgriddb" | "igdb") {
     if (!alive || telechargementEnCours || sgdbPanelOpen || compositeActive()) return;
     removeArmed = null;
-    studioSource = config.sourcesCoverActives.steamgriddb ? "steamgriddb" : config.sourcesCoverActives.steam ? "steam" : "steamgriddb";
+    studioSource = source;
     sgdbPanelOpen = true;
     erreurRawg = null;
     messageCover = null;
   }
 
+  function chercherSteamGridDB() { if (config.sourcesCoverActives.steamgriddb) ouvrirAtelier("steamgriddb"); }
+  function chercherJaquette() { ouvrirAtelier(config.sourcesCoverActives.steam ? "steam" : config.sourcesCoverActives.igdb ? "igdb" : "steamgriddb"); }
   function chercherIGDB() {
     if (!config.sourcesCoverActives.igdb || !alive || telechargementEnCours || sgdbPanelOpen || compositeActive()) return;
-    chercherSteamGridDB();
-    if (sgdbPanelOpen) studioSource = "igdb";
+    ouvrirAtelier("igdb");
   }
 
   async function imageSteamGridDBAppliquee(path: string, target: { gameId: string; platformId: string }, steamAppId?: number, artworkId?: string) {
@@ -344,8 +344,8 @@
         action: () => { if (mode === "consultation") toggleEditMode(); } },
       { label: tr(config.langue, "Choisir une image locale…", "Choose a local image…"), icone: FolderOpen,
         groupe: tr(config.langue, "Jaquette", "Cover"), action: () => { if (mode === "consultation") toggleEditMode(); void choisirFichierLocal(); } },
-      { label: tr(config.langue, "Rechercher sur SteamGridDB…", "Search SteamGridDB…"), icone: Search,
-        action: () => { if (mode === "consultation") toggleEditMode(); chercherSteamGridDB(); } },
+      { label: tr(config.langue, "Rechercher une jaquette…", "Find artwork…"), icone: Search,
+        action: () => { if (mode === "consultation") toggleEditMode(); chercherJaquette(); } },
     ];
     if (game.cover) actions.push({
       label: tr(config.langue, "Retirer la jaquette de cette fiche…", "Remove this game's cover…"),
@@ -364,15 +364,15 @@
 <!-- Dialogue natif dans la top-layer, pas un div fixe dépendant d'un conteneur défilant. -->
 <dialog bind:this={ficheDialog} class="fiche-dialog" aria-label={game.nom}
   oncancel={(e) => { e.preventDefault(); if (coverMenu) coverMenu = null; else requestClose(); }}>
-  <div class="fiche glass" class:fiche-editing={mode === "edition"}>
-    <div class="fiche-toolbar">
+  <div class="fiche glass" class:fiche-editing={mode === "edition"} class:motion-static={!detailMotionEnabled} use:detailControlMotion={detailMotionEnabled}>
+    <div class="fiche-toolbar" use:modalWindowDrag>
       <div class="fiche-toolbar-heading">
         <span class="fiche-emblem gd-emblem" aria-hidden="true"><svg viewBox="0 0 32 32" fill="none"><rect x="4" y="4" width="24" height="24" rx="8" stroke="currentColor" opacity=".4"/><path d="M10 12h12l3 8-3 3-5-4h-2l-5 4-3-3zM11 16h6m-3-3v6m6-4h.1m2 3h.1" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
         <div class="fiche-toolbar-copy"><span class="fiche-toolbar-label">{tr(config.langue, "Fiche du jeu", "Game details")} · {game.nom}</span><span class="fiche-mode">{mode === "edition" ? tr(config.langue, "Édition", "Editing") : tr(config.langue, "Consultation", "Overview")}</span></div>
       </div>
       <div class="fiche-toolbar-buttons">
     <button
-      class="crayon"
+      class="crayon" data-detail-motion
       onclick={toggleEditMode}
       disabled={telechargementEnCours}
       aria-pressed={mode === "edition"}
@@ -382,10 +382,16 @@
       {#if mode === "consultation"}<Pencil size={16} strokeWidth={2.2} />{:else}<Check size={16} strokeWidth={2.2} />{/if}
       <span class="fiche-edit-label">{mode === "consultation" ? tr(config.langue, "Modifier", "Edit") : tr(config.langue, "Terminer", "Done")}</span>
     </button>
-    <button class="fermer" type="button" disabled={telechargementEnCours || renameBusy} onclick={requestClose} aria-label={tr(config.langue, "Fermer la fiche", "Close game details")} title={tr(config.langue, "Fermer (Échap)", "Close (Escape)")}><X size={20} strokeWidth={2.2} /></button>
+    <button class="fermer gd-dialog-close" type="button" disabled={telechargementEnCours || renameBusy} onclick={requestClose} aria-label={tr(config.langue, "Fermer la fiche", "Close game details")} title={tr(config.langue, "Fermer (Échap)", "Close (Escape)")}><X size={20} strokeWidth={2.2} /></button>
       </div>
     </div>
+    {#if gameSaveState !== "idle" || configSaveState !== "idle"}
     <div class="fiche-save-strip" class:save-error={gameSaveState === "error" || configSaveState === "error"}>
+      <span class="fiche-save-symbol" data-state={detailSaveStatus} aria-hidden="true" use:saveConfirmationMotion={detailMotionEnabled ? detailSaveStatus : "idle"}>
+        {#if detailSaveStatus === "error"}<AlertTriangle size={16} strokeWidth={2}/>
+        {:else if detailSaveStatus === "saving"}<Clock size={16} strokeWidth={2}/>
+        {:else if detailSaveStatus === "saved"}<Check size={16} strokeWidth={2.2}/>{/if}
+      </span>
       <span class="fiche-save-text" role="status">
         {#if gameSaveState === "error" || configSaveState === "error"}
           {tr(config.langue, "Enregistrement non confirmé", "Save not confirmed")}
@@ -393,18 +399,19 @@
           {tr(config.langue, "Enregistrement…", "Saving…")}
         {:else if gameSaveState === "saved" || configSaveState === "saved"}
           {tr(config.langue, "Modifications enregistrées", "Changes saved")}
-        {:else}{tr(config.langue, "Enregistrement automatique à chaque modification", "Automatic saving on change")}{/if}
+        {/if}
       </span>
       {#if gameSaveState === "error"}<button class="fiche-retry" onclick={() => saveDetails({})}>{tr(config.langue, "Réessayer la fiche", "Retry game save")}</button>{/if}
       {#if configSaveState === "error"}<button class="fiche-retry" onclick={() => saveConfig(config)}>{tr(config.langue, "Réessayer les préférences", "Retry preferences")}</button>{/if}
     </div>
+    {/if}
     <div class="fiche-scroll">
     <div class="colonnes">
       <div class="colonne-cover" in:fly={{ x: -8, duration: motionDuration(200), delay: motionDuration(30) }}>
         <!-- Intercepter le clic droit : le menu WebView2 « Inspecter » n’a pas sa place sur une jaquette. -->
         <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
         <div class="cover-cadre" oncontextmenu={ouvrirMenuJaquette} role="group" aria-label={tr(config.langue, "Jaquette : clic droit pour les actions", "Cover: right-click for actions")}>
-          <CoverImage path={game.cover} alt={game.nom} variant="detail" ambient={effectiveMaterial(config.material, config.materialOverrides, "detail") === "classic"} />
+          <CoverImage path={game.cover} alt={game.nom} variant="detail" ambient={effectiveMaterial(config.material, config.materialOverrides, "detail") === "classic"} finish="preference" />
         </div>
         {#if mode === "edition"}
         <button class="action-cover" onclick={choisirFichierLocal} disabled={telechargementEnCours}>
@@ -420,15 +427,18 @@
             <button type="button" class="action-cover secondaire" disabled={telechargementEnCours} onclick={armRemoveCover}><Trash2 size={15}/>{tr(config.langue, "Retirer la jaquette", "Remove cover")}</button>
           {/if}
         {/if}
-        <button class="action-cover secondaire" onclick={chercherSteamGridDB} disabled={telechargementEnCours}>
+        <button class="action-cover secondaire" onclick={chercherJaquette} disabled={telechargementEnCours}><Search size={15}/>{tr(config.langue,"Rechercher une jaquette","Find artwork")}</button>
+        {#if config.sourcesCoverActives.steamgriddb || config.sourcesCoverActives.igdb}<details class="cover-provider-alternatives"><summary>{tr(config.langue,"Autres sources","Other sources")}</summary>
+        {#if config.sourcesCoverActives.steamgriddb}<button class="action-cover secondaire" onclick={chercherSteamGridDB} disabled={telechargementEnCours}>
           <Search size={15} strokeWidth={2.2} />
           {tr(config.langue, "Rechercher sur SteamGridDB", "Search SteamGridDB")}
-        </button>
+        </button>{/if}
         {#if config.sourcesCoverActives.igdb}<button type="button" class="action-cover secondaire" disabled={telechargementEnCours} onclick={chercherIGDB}><Search size={15}/>{tr(config.langue,"Rechercher sur IGDB","Search IGDB")}</button>{/if}
+        </details>{/if}
         <p class="aide-source">
           {tr(config.langue,
-            "Avec clé : choisissez un jeu puis une jaquette parmi plusieurs images. Sans clé : navigateur, fichier local ou URL directe, dans le même atelier.",
-            "With a key: select a game then pick from multiple images. Without a key: browser, local file or direct URL in the same studio.")}
+            "Steam recherche directement, sans clé. Les autres fournisseurs et l’import manuel restent disponibles.",
+            "Steam searches directly, without a key. Other providers and manual import remain available.")}
         </p>
         {#if erreurRawg}<p class="erreur-rawg" role="alert">{erreurRawg}</p>{/if}
         <div class="coller-url">
@@ -514,7 +524,7 @@
         <div class="badges">
           {#each config.statuts.filter((s) => s.visible || s.id === game.statut) as s}
             <button
-              class="badge"
+              class="badge" data-detail-motion
               class:active={game.statut === s.id}
               style={game.statut === s.id ? `background: ${s.couleur}; border-color: ${s.couleur}; color: ${/^#[0-9a-f]{6}$/i.test(s.couleur) ? accentForeground(s.couleur) : "var(--on-accent)"};` : ""}
               onclick={() => majStatut(s.id)}
@@ -531,7 +541,7 @@
             {#each ICONE_NOTATION_ORDER as ic}
               {@const Comp = ICONE_NOTATION_COMPOSANTS[ic]}
               <button
-                class="swatch-icone"
+                class="swatch-icone" data-detail-motion
                 class:actif={config.iconeNotation === ic}
                 onclick={() => saveConfig({ ...config, iconeNotation: ic })}
                 aria-pressed={config.iconeNotation === ic}
@@ -543,17 +553,18 @@
             {/each}
           </div>
         </div>
-        <div class="etoiles" class:pulse={pulseNote}>
+        <div class="etoiles" role="group" aria-label={tr(config.langue, "Note du jeu", "Game rating")}>
           {#each [1, 2, 3, 4, 5] as n}
-            <button class="etoile" aria-pressed={game.note === n} onclick={() => majNote(n)} aria-label="{n} {ICONE_NOTATION_LABELS[config.iconeNotation]}">
+            <button class="etoile" data-detail-motion="rating" aria-pressed={game.note === n} onclick={() => majNote(n)} aria-label={tr(config.langue, `Note ${n} sur 5`, `Rating ${n} out of 5`)}>
               <IconeNote size={20} strokeWidth={2} fill={n <= game.note ? "var(--accent)" : "none"} color="var(--accent)" />
             </button>
           {/each}
+          <span class="note-value" aria-hidden="true">{game.note}/5</span>
         </div>
 
         <div class="marqueurs-coeur">
           <button
-            class="marqueur-coeur"
+            class="marqueur-coeur" data-detail-motion="heart"
             class:actif={game.envieDeFaire}
             aria-pressed={game.envieDeFaire}
             onclick={() => saveDetails({ envieDeFaire: !game.envieDeFaire })}
@@ -562,7 +573,7 @@
             {tr(config.langue, "Envie de faire", "Want to play")}
           </button>
           <button
-            class="marqueur-coeur coup-de-coeur"
+            class="marqueur-coeur coup-de-coeur" data-detail-motion="heart"
             class:actif={game.coupDeCoeur}
             aria-pressed={game.coupDeCoeur}
             onclick={() => saveDetails({ coupDeCoeur: !game.coupDeCoeur })}
@@ -571,7 +582,7 @@
             {tr(config.langue, "Coup de cœur", "Favorite")}
           </button>
           <button
-            class="marqueur-coeur complete-100"
+            class="marqueur-coeur complete-100" data-detail-motion="award"
             class:actif={game.complete100}
             aria-pressed={game.complete100}
             onclick={() => saveDetails({ complete100: !game.complete100 })}
@@ -594,7 +605,7 @@
           <div class="liste-defis">
             {#each game.defis as defi (defi.id)}
               <div class="ligne-defi">
-                <button class="case-defi" onclick={() => basculerDefiLocal(defi.id)} aria-label={tr(config.langue, "Basculer le défi", "Toggle challenge") + ": " + defi.texte} aria-pressed={defi.complete}>
+                <button class="case-defi" data-detail-motion onclick={() => basculerDefiLocal(defi.id)} aria-label={tr(config.langue, "Basculer le défi", "Toggle challenge") + ": " + defi.texte} aria-pressed={defi.complete}>
                   {#if defi.complete}<SquareCheck size={16} strokeWidth={2.2} color="var(--success)" />{:else}<Square size={16} strokeWidth={2} color="var(--muted)" />{/if}
                 </button>
                 <span class="texte-defi" class:fait={defi.complete}>{defi.texte}</span>
@@ -714,6 +725,7 @@
       {config}
       {platformId}
       gameId={game.id}
+      currentCover={game.cover ?? null}
       onClose={() => (sgdbPanelOpen = false)}
       onApplied={imageSteamGridDBAppliquee}
     />
@@ -744,6 +756,9 @@
   .fiche-mode { color:var(--studio-muted,var(--muted)); font-size:.72rem; }
   .fiche-save-strip { display:flex; flex-wrap:wrap; align-items:center; gap:6px; padding:7px 14px; border-bottom:1px solid var(--border); background:var(--card); }
   .fiche-save-strip.save-error { border-bottom-color:var(--danger); background:color-mix(in srgb,var(--danger) 8%,var(--card)); }
+  .fiche-save-symbol { display:grid; place-items:center; flex:none; width:24px; height:24px; color:var(--text); }
+  .fiche-save-symbol[data-state="error"] { color:var(--danger); }
+  .fiche-save-symbol[data-state="saved"] { color:var(--success); }
   .fiche-save-text { color:var(--studio-muted,var(--muted)); font-size:.76rem; flex:1 1 180px; }
   .fiche-retry { min-height:32px; border:1px solid var(--border); border-radius:8px; background:var(--input); color:var(--text); padding:4px 8px; cursor:pointer; font:inherit; font-size:.76rem; }
   .fiche-field-error { color:var(--danger); font-size:.78rem; }
@@ -1023,12 +1038,6 @@
     color: var(--on-accent);
     border-color: var(--accent);
     box-shadow: 0 3px 12px color-mix(in srgb, var(--accent) 45%, transparent);
-    animation: badge-pop 0.3s var(--spring);
-  }
-  @keyframes badge-pop {
-    0% { transform: scale(0.85); }
-    60% { transform: scale(1.08); }
-    100% { transform: scale(1); }
   }
 
   .marqueurs-coeur {
@@ -1048,10 +1057,11 @@
     font-family: var(--font-body);
     font-size: 0.8rem;
     cursor: pointer;
-    transition: transform 0.15s var(--spring), border-color 0.2s ease, color 0.2s ease;
+    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
   }
-  .marqueur-coeur:hover {
-    transform: translateY(-1px);
+  .marqueur-coeur:hover:not(:disabled) {
+    border-color: var(--marker-ink, var(--accent));
+    color: var(--text);
   }
   .marqueur-coeur.actif {
     color: var(--text);
@@ -1059,16 +1069,9 @@
   }
   .marqueur-coeur.coup-de-coeur.actif {
     border-color: var(--danger);
-    animation: coeur-pop 0.3s var(--spring);
   }
   .marqueur-coeur.complete-100.actif {
     border-color: #EAB308;
-    animation: coeur-pop 0.3s var(--spring);
-  }
-  @keyframes coeur-pop {
-    0% { transform: scale(0.85); }
-    60% { transform: scale(1.12); }
-    100% { transform: scale(1); }
   }
 
   .ligne-note-eyebrow {
@@ -1102,24 +1105,18 @@
     display: flex;
     gap: 2px;
   }
-  .etoiles.pulse .etoile :global(svg) {
-    animation: etoile-pop 0.3s var(--spring);
-  }
-  @keyframes etoile-pop {
-    0% { transform: scale(0.7) rotate(-8deg); }
-    60% { transform: scale(1.25) rotate(4deg); }
-    100% { transform: scale(1) rotate(0); }
-  }
   .etoile {
     background: transparent;
     border: none;
     cursor: pointer;
     padding: 2px;
     display: flex;
-    transition: transform 0.15s var(--spring);
+    transition: background-color 0.15s ease, box-shadow 0.15s ease;
   }
-  .etoile:hover {
-    transform: translateY(-2px);
+  .etoile[aria-pressed="true"] { background:color-mix(in srgb,var(--accent) 12%,var(--input)); box-shadow:inset 0 0 0 1px var(--accent); }
+  .note-value { align-self:center; font-size:.78rem; font-weight:650; color:var(--text); font-variant-numeric:tabular-nums; padding-inline:6px; }
+  .etoile:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--accent) 10%, var(--input));
   }
 
   .champ {
@@ -1303,12 +1300,27 @@
   @media (hover:none) or (pointer:coarse) {
     .etoile,.swatch-icone,.case-defi,.retirer-defi,.btn-ajout-defi,.fiche-toolbar .crayon,.fiche-toolbar .fermer { min-width:44px; min-height:44px; }
   }
+  /* M10-PREP-P6: stable hit targets, quiet semantic tints; no animated glow. */
+  .etoiles { align-items:center; }
+  .etoile[aria-pressed="true"] { background:color-mix(in srgb,var(--accent) 16%,var(--input)); }
+  .note-value { display:inline-flex; align-items:center; justify-content:center; min-width:42px; min-height:28px; border:1px solid var(--border); border-radius:999px; background:var(--input); }
+  .marqueur-coeur { --marker-ink:var(--accent); }
+  .marqueur-coeur.coup-de-coeur { --marker-ink:var(--danger); }
+  .marqueur-coeur.complete-100 { --marker-ink:#EAB308; }
+  .marqueur-coeur.actif { background:color-mix(in srgb,var(--marker-ink) 12%,var(--input)); color:var(--text); }
+  /* Keep labels at the same weight to prevent a layout jump on toggle. */
+  .marqueur-coeur { font-weight:650; }
+  .etoile :global(svg), .marqueur-coeur :global(svg) { transform-box:fill-box; transform-origin:center; }
+  .fiche.motion-static, .fiche.motion-static [data-detail-motion] { animation:none; transition:none; transform:none; }
   @media (prefers-reduced-motion:reduce),(forced-colors:active) {
-    .fiche,.badge,.marqueur-coeur,.etoiles.pulse .etoile :global(svg),.etoile,.fiche .crayon { animation:none; transition:none; transform:none; }
+    .fiche [data-detail-motion] { animation:none; transition:none; transform:none; }
+    .fiche,.badge,.marqueur-coeur,.etoile,.fiche .crayon { animation:none; transition:none; transform:none; }
   }
   @media (forced-colors:active) {
     .fiche :is(button,input,textarea,select):focus-visible { outline-color:Highlight; }
-    .etoile[aria-pressed="true"],.source-btn.active,.swatch-icone.actif { outline:2px solid Highlight; outline-offset:-2px; }
+    .etoile[aria-pressed="true"],.source-btn.active,.swatch-icone.actif,.case-defi[aria-pressed="true"] { outline:2px solid Highlight; outline-offset:-2px; }
+    .note-value { background:Canvas; color:CanvasText; border-color:CanvasText; }
+    .marqueur-coeur[aria-pressed="true"] :global(svg) { color:HighlightText; stroke:HighlightText; fill:HighlightText; }
   }
 
 </style>

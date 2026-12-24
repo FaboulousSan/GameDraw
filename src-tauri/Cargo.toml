@@ -1,8 +1,8 @@
 [package]
 name = "gamedraw"
-version = "1.0.9"
+version = "1.1.0"
 description = "GameDraw - tirage aleatoire de jeux video, local-first"
-authors = ["Faboulous San"]
+authors = ["Faboulous Sensei"]
 edition = "2021"
 
 [lib]

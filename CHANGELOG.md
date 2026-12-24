@@ -1,3 +1,227 @@
+## M10-PREP-P10 — 17/12/2026 — non publié
+
+- Confirmations indépendantes, fermeture native avant résolution, boutons fixes et animations finies respectant Éco. Qualification native restante.
+
+## M10-PREP-P9 — 17/12/2026 — non publié
+
+- Menus : fondu unique sans rejeu après Éco, stabilité des coches et du focus, navigation IME et défilement contextuel corrigés. Qualification native restante.
+
+## M10-PREP-P8 — 17/12/2026 — non publié
+
+- Navigation : onglets stables, transitions raccourcies, menus sans translation, Éco étendu aux animations de navigation. Qualification native restante.
+
+## M10-PREP-P7 — 17/12/2026 — non publié
+
+- Bibliothèque/Backlog : marqueurs harmonisés, note sur 5 et statut compact, survol stable, brillance et pulsation désactivées en Éco. Qualification native restante.
+
+## M10-PREP-P6 — 17/12/2026 — non publié
+
+- Fiche : états des marqueurs teintés, note en pastille, survol stable, animation spécifique du trophée. Qualification native restante.
+
+## M10-PREP-P5 — 17/12/2026 — non publié / unpublished
+
+- Persistance : les échecs récents restent visibles malgré les réussites anciennes ; nouvelle confirmation si un échec survient pendant la fermeture.
+
+## M10-PREP-P4 — 17/12/2026 — non publié / unpublished
+
+- Restauration : structure ZIP, source, validation après extraction, casse JSON et confirmation du fichier sélectionné. Qualification native restante.
+
+## M10-PREP-P3 — 17/12/2026 — non publié / unpublished
+
+- SteamGridDB public : invalidation du candidat au nouveau lancement, protection contre les réponses tardives et message de réussite seulement pour une URL acceptée. Qualification native restante.
+
+## M10-PREP-P2 — 17/12/2026 — non publié / unpublished
+
+- Qualification : vérificateur du ZIP de retour DEV-HUB, rapprochement sources/verrou Sync, recette OLL actualisée et audit complet PASS statique. Aucune qualification Windows.
+
+## M10-PREP-P1 — 17/12/2026 — non publié / unpublished
+
+- Fiche : rebond des étoiles et trophées, double battement des cœurs sur SVG, accessibilité préservée. Préparation M10, aucune qualification native.
+
+## M07B-P1 — 17/12/2026 — non publié / unpublished
+
+- Fiche : micro-interaction déléguée et bornée, note sur 5, confirmation visuelle après écriture, modes Éco et accessibilité respectés.
+
+## M07A-P2 — 17/12/2026 — non publié / unpublished
+
+- Harmonisation des boutons de fermeture des modales et des filtres, en-tête compact, Échap local et restauration du focus, confirmation déplaçable.
+
+## M09B-P3 — 17/12/2026 — non publié / unpublished
+
+- Optimisation des secours jaquettes : distribution coalescée, pause avant IPC ; LED visibles sans réécriture redondante. Aucun changement graphique ni de données.
+
+## UPDATE-REVIEW-P1 — 2026-12-17 — non publié / unpublished
+
+- Update : revérification du dernier transfert avant affichage, résultats obsolètes ignorés, ancien reçu non concordant sans raccourci direct. Revue Oll-PC/Q87 ; aucune activation M01B/M01C, qualification restante.
+
+## M09A-P5 — 17/12/2026 — non publié
+
+- Data Health : comparaison détaillée de six groupes de champs des jeux communs, compteurs sans données personnelles et détail repliable. Lecture seule, anciens rapports compatibles, restauration inchangée. Qualification native restante.
+
+## OLL-FEEDBACK-R4 — 17/12/2026 — non publié
+
+- Atelier : récupération publique invalide l’ancien aperçu, reprise de la page exacte après erreur de galerie, navigation protégée pendant les opérations. Gates inchangées.
+
+## OLL-FEEDBACK-R3 — 17/12/2026 — non publié
+
+- Apparence simplifiée : thème prioritaire, diagnostics écran et matériaux repliés. Données : sauvegarde/restauration avant diagnostic des jaquettes. Atelier : fournisseur actif choisi, import manuel si aucun, parcours public sans bouton redondant. Gates inchangées.
+
+## OLL-FEEDBACK-R2 — 17/12/2026 — non publié
+
+- Récupération à la demande de la page publique SteamGridDB ouverte, aperçu puis confirmation explicite ; fenêtre séparée isolée et imports manuels conservés, aucune permission distante ajoutée.
+- Sources désactivées respectées ; clés API et SteamID64 regroupés dans Connexions avancées, fermées par défaut, masquage des clés à la fermeture.
+- Checklist de préparation à 1.1.0. Gates inchangées, qualification Windows et compilation native restantes.
+
+## OLL-FEEDBACK-R1 — 17/12/2026 — non publié
+
+- Retours Oll-PC : tirage épuré, plateformes uniques sans sélecteur, Switch vide héritée masquée sans suppression et réactivation explicite ; réglages Auto/Manuel uniquement dans Options, section avancée du tirage repliée.
+- Notifications de sessions déjà expirées au lancement supprimées ; glissement depuis sept titres de modales ; indication de sauvegarde au repos masquée, erreurs conservées.
+- Recherche Steam sans clé par défaut, alternatives repliées, sélection SteamGridDB avec clé améliorée ; site public encore distinct. Guirlande renforcée au maximum, crédit Oll-PC. Placement multi-écrans précédent conservé. Qualification native restante.
+
+## M06C-P3 — 17/12/2026 — non publié
+
+- Artwork Storage : prévisualisation de restauration à partir de deux bundles dont les contenus sont vérifiés SHA-256 ; distinction des nouvelles images, contenus identiques, métadonnées divergentes, alias et conflits d’identifiants.
+- Comparaison de la jaquette principale par contenu et de l’ordre relatif des images communes ; estimation des octets supplémentaires dédupliqués pour les ajouts sans conflit des jeux existants. Rapport numérique partageable.
+- Module isolé, sans restauration réelle ni activation des collections. M01A/M01B prioritaires, M05/M06A/M06B requis avant raccordement natif. Aucun changement de données, du code Rust ou de l’interface.
+
+## M08-P5 — 17/12/2026 — non publié
+
+- Fermeture native : accusé de réception de l'écouteur principal avant émission Alt+F4/tray ; demandes précoces regroupées en une information, jamais rejouées comme fermeture.
+- Écouteur unique avec nouvelle tentative au retour du focus après erreur, nettoyage à la destruction. Confirmation explicite des deux risques si session active et écritures en échec.
+- Aucun changement des protections de persistance, du placement multi-écrans, des données ou des décorations. Qualification native et Svelte requise.
+
+## M08-P4 — 17/12/2026 — non publié
+
+- Réouverture depuis tray ou seconde instance : vérification de l’accessibilité de la zone haute sur les écrans connectés ; recentrage en fenêtre normale seulement si inaccessible. Aucun repositionnement pendant un déplacement ou si la fenêtre est accessible.
+- Options > Apparence : diagnostic local à la demande (écrans, état, accessibilité, dernier point d’enregistrement connu) et recentrage explicite sur écran principal, avec contrôle du placement et sauvegarde machine-locale.
+- Aucune nouvelle dépendance, aucun changement de données métier ou de format du fichier de placement. Qualification Rust/Svelte et Windows physique requise.
+
+## WINTER-R4 / M08-P3 — 17/12/2026 — non publié
+
+- Neige globale : flocons ronds plus petits et cristaux, accumulation facultative en bas (animation CSS unique puis statique), respect Éco, mouvement réduit et contraste forcé.
+- Guirlande : fil et attaches affinés, curseur et optiques existants conservés.
+- Salutations calendaires locales Noël et 1er janvier, année automatique.
+- Windows : signal natif de réveil de l’instance existante après contention du verrou, événement noyau lié au profil et à la session, sans payload ni port réseau. Réutilise la restauration tray. Compilation native et qualification requises.
+- Correction de livraison : R3 avait les mêmes octets que R2 ; changements réels introduits ici. 1491/1491 Node au rejeu final, preuves dans docs/qa-winter-r4.
+
+## FEEDBACK-R2 / M06B-P5 — 17/12/2026 — non publié
+
+- Guirlande : curseur 0–100 % avec aperçu immédiat, sauvegarde à la fin du geste et conservation des quatre intensités historiques. Optiques partagées entre aperçu et bandeau réel ; aucune forme ni animation supplémentaire.
+- Windows : suivi machine-local du dernier rectangle normal, checkpoints limités et vérification de la restauration du moniteur/DPI/position/taille. Fenêtre créée cachée, affichée après placement ; maximisation différée et repli normal si vérification échoue. Qualification native nécessaire.
+- Artwork Manager : épinglage temporaire d'un aperçu pour comparer entre Steam, IGDB et SteamGridDB, aucun enregistrement de jeu ni activation des collections.
+
+## FEEDBACK-R1 — 17/12/2026 — non publié
+
+- Retour utilisateur : quatrième intensité de guirlande « Très lumineuse », halo .42 au lieu de .23, reflet existant renforcé, sans animation ou forme supplémentaire.
+- Bibliothèque : « Mes plateformes », visibilité durable avec le champ actif existant, catalogue fourni filtré et choix initial de la plateforme courante. Aucun jeu supprimé.
+- Windows : démarrage non maximisé par défaut ; mémorisation locale du moniteur, de la taille/position et de l'état maximisé lors d'une fermeture contrôlée. Repli sur l'écran principal si le précédent est indisponible. Qualification native requise.
+
+## M09A-P4 — 17/12/2026 — non publié
+
+- Data Health : comparaison facultative des identités de bibliothèques et jeux entre sauvegarde et profil, sans écriture ni fusion.
+
+## M08-P2 — 17/12/2026 — non publié
+
+- Démarrage Windows : choix explicite fenêtre visible ou zone de notification, vérification des deux commandes HKCU, repli visible si le tray est indisponible.
+- Renommage à contenu identique de deux journaux historiques incompatibles avec les noms Windows.
+
+## M09A-P3 — 16/12/2026 — non publié
+
+- Data Health : vérification autonome des sauvegardes ZIP, déchiffrement, structures JSON et compteurs ; aucune extraction ni restauration déclenchée.
+
+## M06B-P4 — 16/12/2026 — non publié
+
+- Comparaison visuelle en lecture seule dans l’atelier existant (Steam, SteamGridDB, IGDB), jaquette actuelle ou deux résultats, sans écriture ni activation des collections.
+
+## M09B-P2 — 16/12/2026 — non publié
+
+- Diagnostic manuel du pool de secours des jaquettes : compteurs de session, comparaison locale, délais et rapport numérique expurgé dans Crystal Performance Monitor.
+
+## M09B-P1 — 16/12/2026 — non publié
+
+- Optimisation des lectures natives de secours : file FIFO dédiée, état de file sans parcours, suspension des nouveaux départs lorsque le document est masqué et garde de visibilité du reflet Crystal Ice.
+
+## M08-P1 — 16/12/2026 — non publié
+
+- Windows Experience : rafraîchissement du statut de démarrage sérialisé, avertissement inscription partagée, restauration depuis le tray et menu FR/EN ; validation Windows en attente.
+
+## M06C-P2-M09A-P2 — 16/12/2026 — non publié
+
+- Artwork Storage : manifeste portable à contenu adressé, SHA-256 recalculés, vérification des octets et aperçu de correspondance sans écriture. Data Health : filtre des anomalies et recherche locale, compteurs globaux préservés.
+
+## M06B-P3-M09A-P1 — 16/12/2026 — non publié
+
+- Crystal Ice Studio : trois intensités et suspension du reflet en Éco. Data Health : synthèse et rapport expurgé du scan de jaquettes.
+
+## M06B-P2 / M06C-P1 — 16/12/2026 — non publié
+
+- Crystal Ice : reflet frontal interactif au passage de la souris, interrupteur local, mode normal préservé. Inventaire de métadonnées Artwork en lecture seule (préparation M06C, non raccordée).
+
+## M06A-P2 / M06B-P1 — 16/12/2026 — non publié
+
+- Finition facultative Normal/Crystal Ice, reflets CSS statiques, aperçu dans Apparence, cinq vues, stockage local. Modèle de comparaison en lecture seule des collections, sans branchement natif.
+
+## M06A-P1 — 16/12/2026 — préparation parallèle non publiée
+
+- Modèle multi-jaquettes, migration à blanc, provenance, SHA et projection historique ; tests de domaine intégrés à DEV-HUB. Aucun branchement runtime, M01A et M05 restent des gates.
+
+## M01A-R11 — 16/12/2026 — non publié
+
+- Release DEV-HUB : ZIP automatique des preuves de build, liste fermée de fichiers, observations BASE-04 séparées ; aucun lancement conseillé en cas d’échec.
+
+## M01A-R10 — 15/12/2026 — non publié
+
+- Qualification : tests Rust du runtime et du banc M01B séparés, build du socle avant le banc, les deux restent obligatoires ; vérification et collecte du journal séparé.
+
+## M01A-R9 — 15/12/2026 — non publié
+
+- Qualification DEV-HUB : journal des jalons, sortie du worker conservée en direct, collecte indépendante des fichiers et vérification de la copie de retour. Aucun changement runtime.
+
+## M01A-R8 — 15/12/2026 — non publié
+
+- Banc de récupération des fichiers partiels : marqueur de propriété, nettoyage non récursif, préservation des contenus inconnus et reprise après crash. Aucun branchement runtime.
+
+## M01A-R7 — 15/12/2026 — non publié
+
+- Banc HTTP local annulable : file d’écriture, refus des tickets obsolètes, contrôle de taille/SHA-256, publication sans écrasement et nettoyage des fichiers partiels. Aucun branchement runtime.
+
+## M01A-R6 — 15/12/2026 — non publié
+
+- Banc natif isolé : liaison du sceau de fermeture aux octets JSON, invalidation des tickets de transfert, restauration exclusive et diagnostics de reprise. Aucun changement runtime.
+
+## 1.1.0 — M01A-R5 (non publié)
+
+- Banc natif Rust M01B isolé : réemploi du verrou existant, journal frère, sauvegarde brute et vecteurs de parité TS/Rust. DEV-HUB Release sélectionne la cible de test ; aucun changement runtime ni qualification native revendiquée.
+
+## 1.1.0 — M01A-R4 (non publié / unreleased)
+
+- Banc isolé de récupération M01B : marqueur de session préventif, repli manuel après arrêt brutal et tests de crash réels sous Linux. Aucun changement runtime.
+
+## 1.1.0 — M01A-R3 (non publié)
+
+- Banc de persistance M01B isolé : migration, consentement, révocation, concurrence, JSON temporaires et échecs. Aucun branchement runtime ; validation Windows M01A requise.
+- Suite de régression et documentation accessibles via hooks DEV-HUB existants.
+
+## 1.1.0 — M01A-R2 (qualification DEV-HUB, non publié)
+
+- Release orchestre la baseline HF1 exacte, les contrôles et la qualification base dans un dossier frère inédit. Retour de preuves séparé des binaires ; aucun lancement ni publication.
+- Préparation isolée M01B et tests de référence ; aucune modification applicative ni validation Windows revendiquée.
+
+## 1.1.0 — M01A (candidat de développement, non publié)
+
+- Alignement des versions actives et des preuves de qualification ; maintien des dépendances, des identifiants et des données.
+- Correction du `await` dans le callback de résolution Cargo du qualificateur Windows ; garde de syntaxe et rejet des preuves Q87.
+- Qualification Windows non attestée ; M01B bloqué.
+
+## Q87-HF1 — Correctif compilation Svelte
+
+## Préparation 1.1.0 — M00 (documentation)
+
+- README FR/EN restructurés ; analyse de l’updater 1.0.9 et roadmap 1.1.0. Aucun changement de code applicatif ni activation de l’installation automatique.
+
+
+- Renommage de `state` en `monitorState` dans PerformanceMonitor.svelte ; test de non-régression. Identité Q87 conservée.
+
 
 ## Q87 — Crystal Evidence Workflow
 

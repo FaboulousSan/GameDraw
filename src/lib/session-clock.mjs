@@ -2,7 +2,7 @@
 export function startSessionClock({ endsAt, onTick, onFinish, document, window,
   now = Date.now, schedule = setTimeout, cancel = clearTimeout }) {
   const deadline = endsAt ? Date.parse(endsAt) : NaN;
-  let timer = null, stopped = false, finished = false, generation = 0;
+  let timer = null, stopped = false, finished = false, observedActive = false, generation = 0;
   function clear() {
     generation++;
     const previous = timer;
@@ -18,9 +18,10 @@ export function startSessionClock({ endsAt, onTick, onFinish, document, window,
       finished = true;
       detach();
       onTick(remaining);
-      if (!stopped && Number.isFinite(deadline)) onFinish();
+      if (!stopped && observedActive && Number.isFinite(deadline)) onFinish();
       return;
     }
+    observedActive = true;
     onTick(remaining);
     // An observer may stop or refresh the clock synchronously.
     if (stopped || finished || token !== generation) return;

@@ -14,12 +14,13 @@
   import { jouerSon } from "./lib/sons";
   import { listen } from "@tauri-apps/api/event";
   import { createCloseGuard } from "./lib/close-guard.mjs";
+  import { createCloseListener } from "./lib/close-listener";
   import MenuContextuel from "./lib/MenuContextuel.svelte";
   import type { ActionMenu } from "./lib/menu-contextuel";
 
-  import { Dices, Gamepad2, Timer, SlidersHorizontal, Settings, LayoutGrid, LibraryBig, Activity, Search, Check, ChevronDown } from "@lucide/svelte";
+  import { Dices, Gamepad2, Timer, SlidersHorizontal, Settings, LayoutGrid, LibraryBig, Activity, Search, Check, ChevronDown, X } from "@lucide/svelte";
   import { langueApp, tr, labelStatut, langueDepuisLocale, type LangueApp } from "./lib/i18n";
-  import { api, persistenceStatus, finishWindowClose, updateHandoffReserved, compositeActive, withComposite, updateDownloadState, type GithubRelease } from "./lib/api";
+  import { api, persistenceStatus, closePersistenceStatus, finishWindowClose, registerCloseListener, updateHandoffReserved, compositeActive, withComposite, updateDownloadState, type GithubRelease } from "./lib/api";
   import { APP_VERSION } from "./lib/app-meta";
   import { downloadBusy } from "./lib/update-download";
   import { doitVerifierAuDemarrage, assetPourEdition, selectedDownloadAsset, editionEffective, autoDownloadAutorise, startupConsentKeys, notifyUpdateIfCurrent } from "./lib/github-updates";
@@ -35,7 +36,8 @@
   import RechercheGlobaleView from "./lib/RechercheGlobaleView.svelte";
   import FicheJeu from "./lib/FicheJeu.svelte";
   import ChristmasDecor from "./lib/ChristmasDecor.svelte";
-  import { normalizeChristmas, christmasActive, christmasReveal, christmasIcons, observeChristmasVisibility } from "./lib/christmas";
+  import { visiblePlatforms, shouldCheckLegacySwitch, hideLegacyEmptySwitch, planPlatformVisibility, availableIncludedPacks } from "./lib/platform-visibility";
+  import { normalizeChristmas, christmasActive, christmasReveal, christmasIcons, seasonalGreeting, observeChristmasVisibility } from "./lib/christmas";
   import OptionsView from "./lib/OptionsView.svelte";
   import LanguageSetupDialog from "./lib/LanguageSetupDialog.svelte";
   import UpdatesFirstRunDialog from "./lib/UpdatesFirstRunDialog.svelte";
@@ -60,12 +62,19 @@
   const christmas = $derived(normalizeChristmas(config.christmas));
   let seasonalDate = $state(new Date());
   $effect(() => {
-    if (christmas.mode !== "auto") return;
-    const refresh = () => { seasonalDate = new Date(); };
+    if (christmas.mode === "off") return;
+    let midnight: number;
+    const refresh = () => {
+      window.clearTimeout(midnight);
+      const now = new Date();
+      seasonalDate = now;
+      const next = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+      midnight = window.setTimeout(refresh, next.getTime() - now.getTime());
+    };
     refresh();
     window.addEventListener("focus", refresh);
     document.addEventListener("visibilitychange", refresh);
-    return () => { window.removeEventListener("focus", refresh); document.removeEventListener("visibilitychange", refresh); };
+    return () => { window.clearTimeout(midnight); window.removeEventListener("focus", refresh); document.removeEventListener("visibilitychange", refresh); };
   });
   const resultMaterial = $derived(effectiveMaterial(config.material, config.materialOverrides, "draw"));
   let availableUpdate = $state<GithubRelease | null>(null);
@@ -166,12 +175,17 @@
   $effect(() => {
     langueApp.set(config.langue);
     document.documentElement.lang = config.langue;
+    document.documentElement.dataset.gdCoverGlassEco = config.fxPerformanceProfile === "eco" ? "on" : "off";
+    document.documentElement.dataset.gdNavigationEco = config.fxPerformanceProfile === "eco" ? "on" : "off";
   });
   let platforms = $state<Platform[]>([]);
+  const activePlatforms = $derived(visiblePlatforms(platforms));
+  let platformVisibilityBusy = $state(false);
   let selectedPlatformId = $state<string | null>(null);
   let library = $state<GameLibrary | null>(null);
   let session = $state<DrawSession>(EMPTY_SESSION);
   let loading = $state(true);
+  const greeting = $derived(!loading ? seasonalGreeting(christmas.mode, seasonalDate) : null);
   const seasonalEnabled = $derived(!loading && christmasActive(christmas.mode, seasonalDate));
   const seasonalMotionEnabled = $derived(seasonalEnabled && config.fxPerformanceProfile !== "eco" && christmas.motion !== "static" && (christmas.snow || christmas.tree || christmas.santa !== "off" || (christmas.garland && christmas.garlandAnimated)));
   let seasonalVisible = $state(false);
@@ -271,7 +285,8 @@
 
   let canvasEl = $state<HTMLCanvasElement | null>(null);
   let animContainerEl = $state<HTMLDivElement | null>(null);
-  let dialogConfirmation = $state<{ message: string; resolve: (v: boolean) => void } | null>(null);
+  type ConfirmationRequest = { message: string; resolve: (v: boolean) => void };
+  let dialogConfirmation = $state.raw<ConfirmationRequest | null>(null);
   let toastMessage = $state<string | null>(null);
   let toastType = $state<"session" | "succes" | "warning" | "test">("session");
   const toastLifetime = createToastLifetime(() => closeToast());
@@ -291,6 +306,11 @@
   // "de séance" (ce soir je veux un RPG court), pas une préférence durable.
   let filtres = $state<FiltresTirage>({ ...FILTRES_VIDES });
   let panneauFiltresOuvert = $state(false);
+  let filterTrigger = $state<HTMLButtonElement>();
+  function closeDrawFilters() {
+    panneauFiltresOuvert = false;
+    filterTrigger?.focus({ preventScroll: true });
+  }
   // Identifiants du lot courant uniquement ; les fiches restent dans library.
   let drawnIds = $state<string[]>([]);
   const drawAlternatives = $derived(resolveDrawAlternatives(library, session, drawnIds));
@@ -402,9 +422,10 @@
       dialogConfirmation = { message, resolve };
     });
   }
-  function repondreDialogue(valeur: boolean) {
-    dialogConfirmation?.resolve(valeur);
+  function repondreDialogue(valeur: boolean, request = dialogConfirmation) {
+    if (!request || request !== dialogConfirmation) return;
     dialogConfirmation = null;
+    request.resolve(valeur);
   }
 
   // Physique de ressort réelle (pas une transition CSS) : le reveal
@@ -461,6 +482,11 @@
       jeuOuvertId = null;
       return;
     }
+    if (e.key === "Escape" && vue === "tirage" && !manualWaiting && !e.ctrlKey && !e.altKey && !e.metaKey && e.target instanceof Element && e.target.closest(".zone-filtres") && panneauFiltresOuvert) {
+      e.preventDefault();
+      closeDrawFilters();
+      return;
+    }
     if (estDansUnChamp(e.target) || e.ctrlKey || e.altKey || e.metaKey) return;
     // Escape cancels only the pending manual reveal, never an in-flight save.
     if (e.key === "Escape" && vue === "tirage" && manualWaiting) {
@@ -492,9 +518,11 @@
 
   const requestClose = createCloseGuard({
     busy: () => loading || drawPending || tirageEnCours || updateHandoffReserved() || compositeActive() || downloadBusy($updateDownloadState) || Boolean(dialogConfirmation),
-    inspect: persistenceStatus,
+    inspect: closePersistenceStatus,
     sessionActive: () => remainingMs > 0,
-    confirm: (recovery, sessionActive) => confirmer(recovery
+    confirm: (recovery, sessionActive) => confirmer(recovery && sessionActive
+      ? tr(config.langue, "Certaines écritures ont échoué ou une récupération est nécessaire, et une session chronométrée est encore active. Quitter malgré ces risques ? Les journaux seront conservés.", "Some saves failed or recovery is needed, and a timed session is still active. Exit despite these risks? Journals will be preserved.")
+      : recovery
       ? tr(config.langue, "Certaines écritures ont échoué ou une récupération est nécessaire. Quitter malgré le risque de perdre les changements non enregistrés ? Les journaux seront conservés.", "Some saves failed or recovery is needed. Quit despite the risk of losing unsaved changes? Journals will be preserved.")
       : sessionActive ? tr(config.langue, "Une session chronométrée est encore active. Quitter quand même GameDraw ?", "A timed session is still active. Exit GameDraw anyway?") : ""),
     finish: finishWindowClose,
@@ -509,17 +537,31 @@
 
   onMount(() => {
     let disposed = false;
-    let stop: (() => void) | undefined;
-    // Register the shared native/tray close listener before disk initialization.
-    void listen<boolean>("gamedraw:close-request", event => { if (!disposed) void requestClose(event.payload === true); })
-      .then(unlisten => { if (disposed) unlisten(); else stop = unlisten; })
-      .catch(error => { void api.logError(`close listener: ${String(error)}`).catch(() => {}); })
-      .then(() => { if (!disposed) void initialize(); });
+    let earlyClose = false;
+    const notifyEarlyClose = () => showToast(tr(config.langue,
+      "GameDraw démarrait encore. Réessaie de fermer maintenant.",
+      "GameDraw was still starting. Try closing again now."), "warning");
+    const bridge = createCloseListener({
+      listen: async handler => listen<boolean>("gamedraw:close-request", event => handler(event.payload)),
+      register: registerCloseListener,
+      request: quit => { void requestClose(quit); },
+      early: () => { if (loading) earlyClose = true; else notifyEarlyClose(); },
+      error: error => { void api.logError(`close listener: ${String(error)}`).catch(() => {}); },
+    });
+    const retryCloseListener = () => { void bridge.refresh(); };
+    window.addEventListener("focus", retryCloseListener);
+    // Register the listener before local initialization; never replay an early exit.
+    void bridge.refresh().then(async () => {
+      if (disposed) return;
+      await initialize();
+      if (!disposed && earlyClose) notifyEarlyClose();
+    });
     return () => {
       disposed = true;
+      window.removeEventListener("focus", retryCloseListener);
+      bridge.dispose();
       drawDisposed = true;
       manualGate?.dispose();
-      stop?.();
       toastLifetime.clear();
       if (ticTimeout) clearTimeout(ticTimeout);
       if (canvasEl) stopParticles(canvasEl);
@@ -568,11 +610,17 @@
       if (platforms.length === 0) {
         platforms = [
           { id: "pc", nom: "PC", actif: true },
-          { id: "switch", nom: "Switch", actif: true },
+          { id: "switch", nom: "Switch", actif: false },
         ];
         await api.savePlatforms(platforms);
       }
-      selectedPlatformId = platforms.find((p) => p.actif)?.id ?? platforms[0]?.id ?? null;
+      if (shouldCheckLegacySwitch(platforms)) {
+        try {
+          const adjusted = hideLegacyEmptySwitch(platforms, await api.loadGames("switch"));
+          if (adjusted) { await api.savePlatforms(adjusted); platforms = adjusted; }
+        } catch (e) { void api.logError(`legacy platform visibility: ${String(e)}`).catch(() => {}); }
+      }
+      selectedPlatformId = visiblePlatforms(platforms)[0]?.id ?? null;
 
       session = await api.loadSession();
       if (selectedPlatformId) {
@@ -619,6 +667,31 @@
     selectedPlatformId = id;
     justTire = false;
     library = next;
+  }
+
+  async function setPlatformVisibility(id: string, enabled: boolean) {
+    if (platformVisibilityBusy || drawPending || tirageEnCours || compositeActive() || updateHandoffReserved()) return;
+    const plan = planPlatformVisibility(platforms, id, enabled, selectedPlatformId);
+    if (!plan) return;
+    platformVisibilityBusy = true;
+    platformRequest++;
+    drawPlatformRequest = null;
+    try {
+      await withComposite(async () => {
+        // Read the replacement before saving visibility, so a failed load cannot strand the UI.
+        const next = plan.selected === selectedPlatformId ? library : await api.loadGames(plan.selected);
+        if (!next || next.platformId !== plan.selected) throw new Error("Platform unavailable");
+        const chosen = plan.platforms.map(p => p.id === id ? {...p, visibilityChosen: true} : p);
+        await api.savePlatforms(chosen);
+        platforms = chosen;
+        selectedPlatformId = plan.selected;
+        library = next;
+        justTire = false;
+      });
+    } catch (e) {
+      showToast(tr(config.langue, "Impossible de modifier les plateformes. Réessaie.", "Could not change platforms. Please retry."), "warning");
+      void api.logError(String(e)).catch(() => {});
+    } finally { platformVisibilityBusy = false; }
   }
 
   // The draw rail owns only its latest pending platform request. The search
@@ -680,6 +753,7 @@
    */
   async function importerPacksInclus(id: PackInclusId): Promise<{ ajoutes: number; ignores: number }> {
     return withComposite(async () => {
+    if (!availableIncludedPacks(platforms).includes(id)) throw new Error(tr(config.langue, "Catalogue masqué : active sa plateforme dans Mes plateformes.", "Hidden catalog: enable its platform in My platforms."));
     let ajoutes = 0;
     let ignores = 0;
     for (const pack of packsAImporter(id)) {
@@ -1070,7 +1144,17 @@
 <div class="window-chrome" class:seasonal-chrome={seasonalEnabled} data-tauri-drag-region use:motionHeader>
   <span class="header-sheen-clip" aria-hidden="true"><span class="header-sheen" data-header-sheen></span></span>
   <div class="brand" data-tauri-drag-region>
-    <span class="brand-logo" data-tauri-drag-region aria-hidden="true"><svg class="brand-crystal" viewBox="0 0 36 36" fill="none"><path d="M4 13V9a5 5 0 0 1 5-5h7M32 23v4a5 5 0 0 1-5 5h-7" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" opacity=".8"/><path d="M8 28 28 8" stroke="currentColor" stroke-width=".8" opacity=".14"/></svg><Gamepad2 class="brand-glyph" size={21} strokeWidth={1.9} />{#if seasonalEnabled}<svg class="brand-santa-hat" viewBox="0 0 32 25" fill="none" aria-hidden="true"><path d="M5 18C7 8 13 3 20 4c5 1 7 6 7 10l-7-3-3 7Z" fill="#d83b48" stroke="#922b3c" stroke-width="1" stroke-linejoin="round"/><path d="M8 16c3-7 7-10 12-10" stroke="#ff9398" stroke-width="1.5" stroke-linecap="round"/><path d="M4 17c5-2 12-2 17 0l-1 5c-5-1-11-1-16 0Z" fill="#fff4df" stroke="#d8c8b7" stroke-width=".8" stroke-linejoin="round"/><circle cx="27" cy="14" r="3.5" fill="#fff4df" stroke="#d8c8b7" stroke-width=".8"/></svg>{/if}</span>
+    <span class="brand-logo" data-tauri-drag-region aria-hidden="true"><svg class="brand-crystal" viewBox="0 0 36 36" fill="none"><path d="M4 13V9a5 5 0 0 1 5-5h7M32 23v4a5 5 0 0 1-5 5h-7" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" opacity=".8"/><path d="M8 28 28 8" stroke="currentColor" stroke-width=".8" opacity=".14"/></svg><Gamepad2 class="brand-glyph" size={21} strokeWidth={1.9} />{#if seasonalEnabled}<svg class="brand-santa-hat" viewBox="0 0 42 27" fill="none" aria-hidden="true">
+      <defs>
+        <linearGradient id="gdVelvet" x2=".8" y2="1"><stop stop-color="#ff7965"/><stop offset=".46" stop-color="#e33142"/><stop offset="1" stop-color="#90142e"/></linearGradient>
+        <linearGradient id="gdFur" x2="0" y2="1"><stop stop-color="#fff"/><stop offset=".6" stop-color="#fff6e8"/><stop offset="1" stop-color="#dbbec0"/></linearGradient>
+      </defs>
+      <path d="M4 17Q12 -1 26 2Q35 3 38 15L33 17Q30 11 26 11L28 19Z" fill="url(#gdVelvet)" stroke="#891934" stroke-width=".8"/>
+      <path d="M11 12Q16 5 23 5" stroke="#ffa999" stroke-linecap="round" stroke-width="1.6"/>
+      <path d="M20 15Q26 12 26 7Q25 12 33 15L27 12L28 17Z" fill="#89152f"/>
+      <path d="M4 15Q13 11 27 15C32 16 31 24 26 23Q15 20 5 23C0 24 -1 17 4 15Z" fill="url(#gdFur)" stroke="#b48b89" stroke-width=".8"/>
+      <circle cx="36" cy="17" r="5" fill="url(#gdFur)" stroke="#bc9996" stroke-width=".8"/>
+    </svg>{/if}</span>
     <h1 data-tauri-drag-region>GameDraw</h1>
   </div>
   <div class="window-navigation">
@@ -1113,6 +1197,18 @@
   <div class="startup-mirror" aria-hidden="true" onanimationend={() => (startupMirror = false)}></div>
 {/if}
 <main>
+  {#if greeting}
+    <section class="gd-seasonal-greeting" class:festive={greeting === "christmas" && seasonalVisible} class:new-year={greeting === "new-year"} aria-label={greeting === "christmas" ? tr(config.langue,"Joyeux Noël","Merry Christmas") : tr(config.langue,"Bonne année","Happy New Year")}>
+      <svg viewBox="0 0 70 70" width="58" height="58" aria-hidden="true" fill="none">
+        <circle cx="35" cy="35" r="29" stroke="currentColor" stroke-opacity=".25"/>
+        <circle cx="35" cy="35" r="23" stroke="currentColor" stroke-opacity=".45" stroke-dasharray="1 5"/>
+        <path d="M35 10V60M13.3 22.5L56.7 47.5M13.3 47.5L56.7 22.5M29 15L35 21L41 15M29 55L35 49L41 55M14 30L23 28L21 19M56 40L47 42L49 51M14 40L23 42L21 51M56 30L47 28L49 19" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+        <circle cx="35" cy="35" r="3" fill="currentColor"/>
+      </svg>
+      <div><p>{greeting === "christmas" ? tr(config.langue,"25 DÉCEMBRE · GAME DRAW","DECEMBER 25 · GAME DRAW") : `${tr(config.langue,"1ER JANVIER","JANUARY 1")} · ${seasonalDate.getFullYear()}`}</p><h2>{greeting === "christmas" ? tr(config.langue,"Joyeux Noël !","Merry Christmas!") : `${tr(config.langue,"Bonne année","Happy New Year")} ${seasonalDate.getFullYear()} !`}</h2><span>{tr(config.langue,"De beaux moments de jeu t’attendent.","Wonderful gaming moments await.")}</span></div>
+      <svg viewBox="0 0 60 60" width="48" height="48" aria-hidden="true" fill="none"><path d="M30 4Q30 30 56 30Q30 30 30 56Q30 30 4 30Q30 30 30 4Z" stroke="currentColor" stroke-width="1.3"/><path d="M47 3V19M39 11H55M12 43V55M6 49H18" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+    </section>
+  {/if}
   {#if seasonalEnabled && (christmas.garland || christmas.tree || christmas.santa !== "off")}
     <ChristmasDecor settings={christmas} profile={config.fxPerformanceProfile} visible={seasonalVisible} layer="ribbon" />
   {/if}
@@ -1226,12 +1322,13 @@
 
     <div class="stage">
       <section class="rail glass" aria-busy={drawPlatformRequest !== null}>
+        {#if activePlatforms.length > 1}
         <div class="draw-rail-heading">
           <span class="draw-rail-icon" aria-hidden="true"><Gamepad2 size={18} strokeWidth={1.8} /></span>
-          <div><p class="eyebrow">{tr(config.langue, "Plateforme", "Platform")}</p><p class="draw-rail-caption">{tr(config.langue, "Choisis ton univers", "Choose your world")}</p></div>
+          <div><p class="eyebrow">{tr(config.langue, "Plateforme", "Platform")}</p></div>
         </div>
         <div class="chips">
-          {#each platforms as p}
+          {#each activePlatforms as p}
             <button
               class="chip"
               class:active={p.id === selectedPlatformId}
@@ -1245,6 +1342,7 @@
           {/each}
         </div>
 
+        {/if}
         {#if library}
           <div class="draw-pool-heading">
             <p class="eyebrow pool-label">{tr(config.langue, "Pool restant", "Remaining pool")}</p>
@@ -1296,7 +1394,7 @@
             <!-- Jaquette du jeu tiré (v27) — cliquable pour ouvrir la fiche,
                  puisque c'est le geste naturel qu'on tente en la voyant. -->
             <button class="cover-resultat" onclick={() => (jeuOuvertId = jeuTire.id)} title={tr(config.langue, "Ouvrir la fiche", "Open game details")}>
-              <CoverImage path={jeuTire.cover} alt={jeuTire.nom} variant="result" ambient={resultMaterial !== "soft-touch" && resultMaterial !== "velvet" && (config.fxPerformanceProfile === "premium" || config.fxPerformanceProfile === "ultra")} />
+              <CoverImage path={jeuTire.cover} alt={jeuTire.nom} variant="result" ambient={resultMaterial !== "soft-touch" && resultMaterial !== "velvet" && (config.fxPerformanceProfile === "premium" || config.fxPerformanceProfile === "ultra")} finish="preference" />
             </button>
           {/if}
           <div class="result-body">
@@ -1406,9 +1504,9 @@
 
     <div class="zone-filtres">
       <div class="draw-tools">
-      <button class="btn-filtres" class:actif={filtresActifs(filtres)} aria-expanded={panneauFiltresOuvert} aria-controls={panneauFiltresOuvert ? "draw-filters" : undefined} disabled={manualWaiting} onclick={() => (panneauFiltresOuvert = !panneauFiltresOuvert)}>
+      <button class="btn-filtres" bind:this={filterTrigger} type="button" class:actif={filtresActifs(filtres)} aria-expanded={panneauFiltresOuvert} aria-controls={panneauFiltresOuvert ? "draw-filters" : undefined} disabled={manualWaiting} onclick={() => (panneauFiltresOuvert = !panneauFiltresOuvert)}>
         <span class="filter-trigger-icon"><SlidersHorizontal size={16} strokeWidth={2} aria-hidden="true" /></span>
-        <span>{tr(config.langue, "Filtres de tirage", "Draw filters")}</span>
+        <span>{tr(config.langue, "Filtres", "Filters")}</span>
         {#if filtresActifs(filtres)}
           <span class="filter-active-label"><Check size={12} aria-hidden="true"/>{tr(config.langue, "Actifs", "Active")}</span>
           {#if library && drawPlatformRequest === null && !panneauFiltresOuvert}
@@ -1417,16 +1515,14 @@
         {/if}
         <ChevronDown size={16} class="filter-chevron" aria-hidden="true"/>
       </button>
-    <div class="draw-mode" role="group" aria-label={tr(config.langue, "Mode de tirage", "Draw mode")}>
-      <button type="button" class:active={!manualDrawSelected()} aria-pressed={!manualDrawSelected()} disabled={drawPending || tirageEnCours} onclick={() => setManualDraw(false)}>{tr(config.langue, "Automatique", "Automatic")}</button>
-      <button type="button" class:active={manualDrawSelected()} aria-pressed={manualDrawSelected()} disabled={drawPending || tirageEnCours} onclick={() => setManualDraw(true)}>{tr(config.langue, "Manuel", "Manual")}</button>
-    </div>
+
       </div>
       {#if panneauFiltresOuvert}
         <div id="draw-filters" class="panneau-filtres" transition:fly={{ y: -8, duration: motionDuration(160) }}>
           <header class="filter-heading">
             <span class="filter-emblem gd-emblem" aria-hidden="true"><SlidersHorizontal size={20} strokeWidth={1.8}/></span>
-            <div class="filter-heading-copy"><p class="eyebrow">GameDraw · Crystal</p><strong>{tr(config.langue, "Affiner le tirage", "Refine the draw")}</strong></div>
+            <div class="filter-heading-copy"><strong>{tr(config.langue, "Affiner le tirage", "Refine the draw")}</strong></div>
+            <button type="button" class="gd-dialog-close" onclick={closeDrawFilters} aria-label={tr(config.langue, "Replier les filtres", "Collapse filters")} title={tr(config.langue, "Replier les filtres", "Collapse filters")}><X size={18} aria-hidden="true"/></button>
           </header>
           <p class="aide-filtres">
             {tr(config.langue, "Restreint le pool avant le tirage. Non conservé au redémarrage — c'est un réglage de séance, pas une préférence.", "Restricts the pool before drawing. It is not kept after restart — this is a session setting, not a preference.")}
@@ -1532,6 +1628,9 @@
         onSortChange={value => librarySort = value}
         platformId={selectedPlatformId}
         platforms={platforms}
+        visiblePlatforms={activePlatforms}
+        platformVisibilityBusy={platformVisibilityBusy}
+        onPlatformVisibility={setPlatformVisibility}
         library={library}
         config={config}
         {confirmer}
@@ -1548,7 +1647,7 @@
         sortOrder={backlogSort}
         onSortChange={value => backlogSort = value}
         platformId={selectedPlatformId}
-        platforms={platforms}
+        platforms={activePlatforms}
         library={library}
         historique={historique}
         config={config}
@@ -1559,6 +1658,7 @@
       <StatistiquesView
         platformId={selectedPlatformId}
         platforms={platforms}
+        visiblePlatforms={activePlatforms}
         library={library}
         historique={historique}
         badges={badges}
@@ -1568,7 +1668,7 @@
         onConfigChange={majConfig}
       />
     {:else if vue === "recherche"}
-      <RechercheGlobaleView platforms={platforms} onOuvrirJeu={ouvrirJeuFiche} />
+      <RechercheGlobaleView platforms={activePlatforms} onOuvrirJeu={ouvrirJeuFiche} />
     {:else if vue === "options"}
       <OptionsView {desktopIconStatus} {iconStatus} onRetryIcons={() => { iconRetry++; }} config={config} historique={historique} {confirmer} {canPrepareUpdate} onConfigChange={majConfig} onEffacerHistorique={effacerHistorique} openUpdates={focusUpdates} discoveredUpdate={availableUpdate} onNotificationPreview={(message) => showToast(message, "test")} />
     {/if}
@@ -1595,11 +1695,13 @@
 {/if}
 
 {#if dialogConfirmation}
-  <ConfirmDialog
-    message={dialogConfirmation.message}
-    onConfirm={() => repondreDialogue(true)}
-    onCancel={() => repondreDialogue(false)}
-  />
+  {#each [dialogConfirmation] as request (request)}
+    <ConfirmDialog
+      message={request.message}
+      onConfirm={() => repondreDialogue(true, request)}
+      onCancel={() => repondreDialogue(false, request)}
+    />
+  {/each}
 {/if}
 
 {#if toastMessage}
@@ -1607,11 +1709,18 @@
 {/if}
 
 <style>
-  .gd-update-banner { display:flex; flex-wrap:wrap; align-items:center; gap:12px; padding:12px 14px; border-radius:12px; border:1px solid color-mix(in srgb, var(--accent) 38%, transparent); background:color-mix(in srgb,var(--accent) 10%, var(--surface)); }
-  .gd-update-banner div { flex:1; display:flex; flex-direction:column; gap:4px; min-width:170px; }
-  .gd-update-banner span { color:var(--muted); font-size:.84rem; }
-  .gd-update-banner button { color:var(--accent); padding:7px 10px; border-radius:9px; border:1px solid color-mix(in srgb,var(--accent) 32%,transparent); cursor:pointer; }
-  .gd-update-banner .gd-update-dismiss { border:0; font-size:20px; }
+  .gd-seasonal-greeting{display:flex;align-items:center;justify-content:center;gap:clamp(12px,3vw,34px);padding:16px 18px;margin-block:0 12px;border:1px solid color-mix(in srgb,#bd9b58 55%,var(--border));border-radius:16px;text-align:center;color:var(--text);background:radial-gradient(ellipse at 50% 0%,color-mix(in srgb,#d9ba78 19%,transparent),transparent 72%),linear-gradient(115deg,color-mix(in srgb,#41775f 14%,var(--card)),var(--card));box-shadow:inset 0 1px color-mix(in srgb,#e4c78d 32%,transparent)}
+  .gd-seasonal-greeting:where(:not(.new-year)){background:radial-gradient(ellipse at 50% 0%,color-mix(in srgb,#edbd65 22%,transparent),transparent 68%),linear-gradient(112deg,color-mix(in srgb,#16805b 24%,var(--card)),var(--card) 47%,color-mix(in srgb,#bc3647 17%,var(--card)))}
+  @media(prefers-reduced-motion:no-preference) and (forced-colors:none){
+    .gd-seasonal-greeting.festive svg{animation:holidayGlow 5s ease-in-out infinite alternate}
+    .gd-seasonal-greeting.festive svg:last-child{animation-delay:-5s}
+    @keyframes holidayGlow{from{opacity:.68;transform:rotate(-6deg)}to{opacity:1;transform:rotate(6deg) scale(1.06)}}
+  }
+  .gd-seasonal-greeting.new-year{background:radial-gradient(ellipse at 50% 0%,color-mix(in srgb,#b3cde5 23%,transparent),transparent 75%),var(--card)}
+  .gd-seasonal-greeting svg{color:#bd9b58;flex:none}.gd-seasonal-greeting p{font-size:.65rem;letter-spacing:.18em;margin:0 0 4px;font-weight:650}.gd-seasonal-greeting h2{font-size:clamp(1.3rem,3vw,2.1rem);letter-spacing:-.035em;margin:0 0 4px;line-height:1.13}.gd-seasonal-greeting span{font-size:.8rem;opacity:.78}
+  @media(max-width:450px){.gd-seasonal-greeting svg:last-child{display:none}.gd-seasonal-greeting svg:first-child{width:36px}}
+  @media(forced-colors:active){.gd-seasonal-greeting{background:Canvas;color:CanvasText;border:1px solid CanvasText}.gd-seasonal-greeting svg{color:CanvasText}}
+
   main {
     display: flex;
     flex-direction: column;
@@ -1695,7 +1804,7 @@
     box-shadow:var(--gd-material-depth,inset 0 1px color-mix(in srgb,var(--text) 15%,transparent),0 2px 6px color-mix(in srgb,var(--bg) 35%,transparent)); }
   .brand-crystal { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; }
   .brand-logo :global(.brand-glyph) { position:relative; }
-  .brand-santa-hat { position:absolute; width:25px; height:20px; top:-2px; right:-4px; pointer-events:none; transform:rotate(8deg); }
+  .brand-santa-hat { position:absolute; width:99%; height:auto; top:-24%; right:-10%; pointer-events:none; transform:rotate(11deg); filter:drop-shadow(0 1px 1px #35101c45); }
   .seasonal-chrome { border-bottom-color:color-mix(in srgb,#9eb99d 35%,var(--border)); }
   .seasonal-chrome .brand-logo { border-color:color-mix(in srgb,#d9ba78 60%,var(--border)); }
   .brand h1 { pointer-events: none; }
@@ -1768,8 +1877,8 @@
     transform: translateX(var(--rail-x, 0px));
     opacity: 0;
   }
-  .nav-motion-rail[data-ready="true"] { opacity: 1; transition: transform 190ms cubic-bezier(.2,.8,.2,1); }
-  @media (prefers-reduced-motion: reduce) { .nav-motion-rail[data-ready="true"] { transition: none; } }
+  .nav-motion-rail:global([data-ready="true"]) { opacity: 1; transition: transform 150ms cubic-bezier(.2,.8,.2,1); }
+  @media (prefers-reduced-motion: reduce) { .nav-motion-rail:global([data-ready="true"]) { transition: none; } }
   .onglet {
     display:inline-flex; align-items:center; justify-content:center; gap:6px; min-height:30px;
     white-space: nowrap;
@@ -1778,20 +1887,23 @@
     border: none;
     color: var(--studio-muted,var(--muted));
     font-family: var(--font-display);
-    font-weight: 600;
+    font-weight: 700;
     font-size: 0.85rem;
     padding: 5px 12px;
     border-radius: 7px;
     cursor: pointer;
-    transition: background-color 0.15s ease, color 0.15s ease, transform 0.15s ease;
+    transition: background-color 0.12s ease, color 0.12s ease;
     position: relative;
   }
   /* T8V: decorative hover/press is limited to fine hover-capable pointers. */
   @media (hover: hover) and (pointer: fine) {
     .onglet:not(.active):hover { background: color-mix(in srgb,var(--accent) 9%,transparent); color: var(--text); }
-    .onglet:active { transform: translateY(1px); }
+    .onglet:active { box-shadow: inset 0 1px 3px color-mix(in srgb,var(--bg) 26%,transparent); }
   }
   .onglet[aria-current="page"] { font-weight: 700; }
+  :global(:root[data-gd-navigation-eco="on"]) .nav-motion-rail:global([data-ready="true"]),
+  :global(:root[data-gd-navigation-eco="on"]) .onglet { transition:none; }
+  :global(:root[data-gd-navigation-eco="on"]) .header-sheen { visibility:hidden; }
   .onglet:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
   .onglet.active {
     background: var(--accent);
@@ -1839,7 +1951,6 @@
   .draw-rail-heading { display:flex; align-items:center; gap:10px; min-width:0; margin-bottom:4px; }
   .draw-rail-heading > div { min-width:0; }
   .draw-rail-icon { display:grid; place-items:center; flex:none; width:38px; height:38px; border:1px solid var(--border); border-radius:12px; color:var(--studio-ink,var(--accent)); background:linear-gradient(145deg,var(--card),var(--input)); box-shadow:inset 0 1px color-mix(in srgb,var(--text) 10%,transparent); }
-  .draw-rail-caption { margin:2px 0 0; color:var(--studio-muted,var(--muted)); font-size:.75rem; overflow-wrap:anywhere; }
   .draw-pool-heading { display:flex; flex-wrap:wrap; align-items:baseline; justify-content:space-between; gap:4px 8px; margin-top:var(--space-2); }
 
   .chips {
@@ -2161,10 +2272,9 @@
   .btn-filtres[aria-expanded="true"] :global(.filter-chevron) { transform:rotate(180deg); }
   .btn-filtres:hover,.btn-filtres.actif,.btn-filtres[aria-expanded="true"] { border-color:var(--studio-outline,var(--accent)); }
   .panneau-filtres { width:100%; max-width:480px; min-width:0; display:flex; flex-direction:column; gap:10px; padding:12px; border-radius:var(--radius); border:1px solid var(--border); background:linear-gradient(155deg,var(--studio-top,var(--card)),var(--studio-bottom,var(--card))); box-shadow:inset 0 1px color-mix(in srgb,var(--text) 10%,transparent),0 5px 15px var(--studio-shadow); }
-  .filter-heading { display:flex; align-items:center; gap:10px; padding:8px; min-width:0; background:var(--input); border:1px solid var(--border); border-radius:11px; }
-  .filter-emblem { width:44px; height:44px; flex:none; display:grid; place-items:center; position:relative; border:1px solid var(--studio-outline,var(--accent)); border-radius:12px; color:var(--studio-ink,var(--accent)); background:var(--studio-top,var(--card)); }
-  .filter-heading-copy { min-width:0; overflow-wrap:anywhere; color:var(--studio-text,var(--text)); }
-  .filter-heading-copy .eyebrow { color:var(--studio-muted,var(--muted)); }
+  .filter-heading { display:flex; align-items:center; gap:8px; padding:4px 2px; min-width:0; }
+  .filter-emblem { width:32px; height:32px; flex:none; display:grid; place-items:center; position:relative; border:1px solid var(--studio-outline,var(--accent)); border-radius:12px; color:var(--studio-ink,var(--accent)); background:var(--studio-top,var(--card)); }
+  .filter-heading-copy { flex:1; min-width:0; overflow-wrap:anywhere; color:var(--studio-text,var(--text)); }
   .filter-heading-copy strong { font-family:var(--font-display); font-size:1.04rem; }
   .aide-filtres { color:var(--studio-muted,var(--muted)); font-size:.76rem; margin:0; overflow-wrap:anywhere; }
   .ligne-filtre { display:flex; align-items:center; gap:9px; min-height:38px; padding:6px 9px; border:1px solid var(--border); border-radius:9px; background:var(--input); color:var(--studio-text,var(--text)); font-size:.82rem; cursor:pointer; overflow-wrap:anywhere; }
@@ -2258,11 +2368,6 @@
   }
 
   .draw-tools { display:flex; flex-wrap:wrap; justify-content:center; align-items:center; gap:10px; width:100%; min-width:0; }
-  .draw-mode { display:flex; align-self:center; justify-self:center; width:min(100%, 235px); min-width:0; gap:4px; padding:4px; border:1px solid var(--studio-outline,var(--border)); border-radius:var(--radius-sm); background:var(--studio-bottom,var(--card)); }
-  .draw-mode button { flex:1; min-width:0; min-height:34px; padding:5px 8px; border:1px solid transparent; border-radius:calc(var(--radius-sm) * .75); background:transparent; color:var(--studio-text,var(--text)); font-size:.8rem; font-weight:650; overflow-wrap:anywhere; }
-  .draw-mode button.active { background:var(--accent); color:var(--on-accent); border-color:var(--studio-outline,var(--border)); }
-  .draw-mode button:disabled { cursor:default; opacity:.72; }
-  .draw-mode button:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
   .draw-mode-hint { margin:0; text-align:center; font-size:.8rem; color:var(--studio-muted,var(--muted)); overflow-wrap:anywhere; }
   .draw-manual-actions { display:grid; justify-items:center; gap:6px; min-width:0; max-width:100%; }
   .draw-cancel { min-height:36px; max-width:100%; padding:6px 16px; border:1px solid var(--studio-outline,var(--border)); border-radius:var(--radius-sm); background:transparent; color:var(--studio-text,var(--text)); font:inherit; font-size:.82rem; font-weight:600; overflow-wrap:anywhere; cursor:pointer; }
@@ -2275,7 +2380,7 @@
   .manual-draw-rotor.running { animation:manual-draw-turn 1.65s linear infinite; }
   @keyframes manual-draw-turn { to { transform:rotate(360deg); } }
   @media (prefers-reduced-motion: reduce), (forced-colors: active) { .manual-draw-rotor.running { animation:none; } }
-  @media (forced-colors: active) { .draw-mode { border-color:CanvasText; } .draw-mode button.active { forced-color-adjust:none; background:Highlight; color:HighlightText; } .manual-draw-wheel { color:CanvasText; } }
+  @media (forced-colors: active) { .manual-draw-wheel { color:CanvasText; } }
 
   .tirer {
     font-family: var(--font-display);

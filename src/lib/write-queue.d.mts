@@ -23,6 +23,7 @@ export declare class WriteQueue {
         failedSaves: string[];
         sealed: boolean;
     };
+    closeStatus(): ReturnType<WriteQueue["status"]> & {failureRevision: number};
     /** Diagnostic only: a subsequent operation may enqueue more work. */
     check(): Promise<{
         pending: number;

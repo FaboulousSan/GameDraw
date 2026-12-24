@@ -2,7 +2,7 @@ export function themeSweep(doc: Document, accent: string, reduced?: boolean): vo
 
 export function themeTileMotion(node: HTMLElement): { destroy(): void };
 
-export function gameCardMotion(node: HTMLElement): { destroy(): void };
+export function gameCardMotion(node: HTMLElement, enabled?: boolean): { update(enabled: boolean): void; destroy(): void };
 
 export function noticeModeMotion(node: HTMLElement): { destroy(): void };
 

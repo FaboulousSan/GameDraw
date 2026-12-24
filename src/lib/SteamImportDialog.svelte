@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { modalWindowDrag } from "./native-modal-drag";
   import { onDestroy } from "svelte";
   import { importModal } from "./import-modal.mjs";
   import { drawResultMotion } from "./theme-motion.mjs";
@@ -77,10 +78,10 @@
 
 <dialog class="gd-import-dialog" use:importModal={close} aria-labelledby="steam-import-title" aria-busy={saving || enCours}>
   <div class="gd-import-content">
-    <header class="gd-import-heading">
+    <header class="gd-import-heading" use:modalWindowDrag>
       <span class="gd-import-emblem"><svg viewBox="0 0 56 56" aria-hidden="true"><circle cx="28" cy="28" r="24" fill="none" stroke="currentColor" stroke-dasharray="2 5"/><path d="M28 4a24 24 0 0 1 24 24" stroke="currentColor" fill="none" stroke-width="2" stroke-linecap="round"/></svg><Download size={23}/></span>
       <div><h2 id="steam-import-title">{tr($langueApp, "Import Steam", "Steam import")}</h2><p>{tr($langueApp, "Bibliothèque · sélection des jeux", "Library · game selection")}</p></div>
-      <button class="gd-import-close" onclick={close} disabled={saving} aria-label={tr($langueApp, "Fermer", "Close")}><X size={18}/></button>
+      <button class="gd-import-close gd-dialog-close" onclick={close} disabled={saving} aria-label={tr($langueApp, "Fermer", "Close")}><X size={18}/></button>
     </header>
 
     {#if succes}

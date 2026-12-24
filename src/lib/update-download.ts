@@ -19,6 +19,32 @@ export function downloadStages(state: DownloadState): [DownloadStep, DownloadSte
   if (state.phase === "connecting" || state.phase === "receiving") return ["current", "pending", "pending"];
   return ["pending", "pending", "pending"];
 }
+/** A completed transfer is a historical receipt, not a permanent guarantee of bytes on disk. */
+export function readyDownloadIdentity(state: DownloadState | null): string {
+  const r = state?.request;
+  if (!state || state.phase !== "ready" || !r || !state.path.trim() ||
+      !Number.isSafeInteger(state.requestId) || state.requestId <= 0 ||
+      !Number.isSafeInteger(r.size) || r.size <= 0 || r.size > 600 * 1024 * 1024 ||
+      state.received !== r.size || state.total !== r.size || !/^sha256:[a-f0-9]{64}$/i.test(r.digest)) return "";
+  return JSON.stringify([state.requestId, state.path, r.repository, r.tag, r.assetName, r.digest, r.size, r.channel, r.exe]);
+}
+/** Recheck before Explorer opens. A superseded transfer or closed view cannot reveal a stale path. */
+export async function inspectReadyDownload(
+  snapshot: DownloadState,
+  current: () => DownloadState | null,
+  matches: (path: string, digest: string, size: number) => Promise<boolean>,
+  reveal: (path: string) => Promise<void>,
+): Promise<"shown" | "invalid" | "stale"> {
+  const key = readyDownloadIdentity(snapshot);
+  if (!key || readyDownloadIdentity(current()) !== key || !snapshot.request) return "stale";
+  const path = snapshot.path;
+  const { digest, size } = snapshot.request;
+  const valid = await matches(path, digest, size);
+  if (readyDownloadIdentity(current()) !== key) return "stale";
+  if (!valid) return "invalid";
+  await reveal(path);
+  return readyDownloadIdentity(current()) === key ? "shown" : "stale";
+}
 export function createDownloadController(transport: DownloadTransport) {
   let state: DownloadState = { phase: "idle", requestId: 0, request: null, received: 0, total: 0, path: "", error: "", failedAt: null };
   const subscribers = new Set<(value: DownloadState) => void>();

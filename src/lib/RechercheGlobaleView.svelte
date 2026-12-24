@@ -137,7 +137,7 @@
       {#each pageInfo.items as r (JSON.stringify([r.platformId, r.gameId]))}
         <button class="ligne-resultat" onclick={() => onOuvrirJeu(r.platformId, r.gameId)}>
           <div class="cover-mini">
-            <CoverImage path={r.cover} alt={r.nom} variant="preview" />
+            <CoverImage path={r.cover} alt={r.nom} variant="preview" finish="preference" />
           </div>
           <span class="result-copy"><span class="nom-resultat">{r.nom}</span><span class="etiquette-plateforme">{r.platformNom}</span></span>
           <span class="result-chevron" aria-hidden="true"><ChevronRight size={17} /></span>

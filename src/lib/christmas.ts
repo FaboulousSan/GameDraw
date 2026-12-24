@@ -3,7 +3,7 @@ export type ChristmasMode = 'off' | 'auto' | 'on';
 export type ChristmasMotion = 'static' | 'brief' | 'continuous';
 export type ChristmasSantaMode = 'off' | 'santa' | 'sleigh';
 export const GARLAND_PATTERNS = [
-  { id: 'alternate', fr: 'Alternance douce', en: 'Soft alternating', groups: 2, seconds: 6 },
+  { id: 'alternate', fr: 'Clignotement alterné', en: 'Alternating blink', groups: 2, seconds: 6 },
   { id: 'breathe', fr: 'Respiration', en: 'Breathing', groups: 1, seconds: 7 },
   { id: 'chase', fr: 'Chenillard', en: 'Chasing lights', groups: 4, seconds: 4 },
   { id: 'wave', fr: 'Vague aller-retour', en: 'Back-and-forth wave', groups: 4, seconds: 8 },
@@ -26,6 +26,7 @@ export const GARLAND_INTENSITIES = [
   { id: 'soft', fr: 'Tamisée', en: 'Dimmed', core: .65, halo: .10 },
   { id: 'medium', fr: 'Équilibrée', en: 'Balanced', core: .85, halo: .17 },
   { id: 'bright', fr: 'Lumineuse', en: 'Bright', core: 1, halo: .23 },
+  { id: 'radiant', fr: 'Très lumineuse', en: 'Extra bright', core: 1, halo: .42 },
 ] as const;
 export type GarlandPalette = typeof GARLAND_PALETTES[number]['id'];
 export type GarlandSpeed = typeof GARLAND_SPEEDS[number]['id'];
@@ -33,6 +34,32 @@ export type GarlandIntensity = typeof GARLAND_INTENSITIES[number]['id'];
 export function garlandPalette(value: unknown) { return GARLAND_PALETTES.find(p => p.id === value) ?? GARLAND_PALETTES[0]; }
 export function garlandSpeed(value: unknown) { return GARLAND_SPEEDS.find(p => p.id === value) ?? GARLAND_SPEEDS[1]; }
 export function garlandIntensity(value: unknown) { return GARLAND_INTENSITIES.find(p => p.id === value) ?? GARLAND_INTENSITIES[2]; }
+// Keep legacy presets exact; optional percentage is stored only for custom settings.
+const BRIGHTNESS_STOPS = [
+  { percent: 0, core: .30, halo: .025 },
+  ...GARLAND_INTENSITIES.map((p, i) => ({percent: (i+1)*25, core:p.core, halo:p.halo})),
+];
+export function garlandBrightness(value: unknown, preset: unknown = 'bright'): number {
+  return typeof value === 'number' && Number.isFinite(value)
+    ? Math.max(0, Math.min(100, Math.round(value)))
+    : (GARLAND_INTENSITIES.findIndex(p => p.id === garlandIntensity(preset).id)+1)*25;
+}
+export function garlandBrightnessPatch(value: unknown): Pick<ChristmasSettings, 'garlandIntensity' | 'garlandBrightness'> {
+  const percent = garlandBrightness(value);
+  const preset = GARLAND_INTENSITIES[Math.max(0, Math.min(3, Math.round(percent/25)-1))].id;
+  return {garlandIntensity:preset, garlandBrightness:percent === garlandBrightness(undefined,preset) ? undefined : percent};
+}
+export function garlandOptics(preset: unknown, custom?: unknown) {
+  const percent = garlandBrightness(custom, preset);
+  const hi = Math.max(1, BRIGHTNESS_STOPS.findIndex(p => p.percent >= percent));
+  const a = BRIGHTNESS_STOPS[hi-1], b = BRIGHTNESS_STOPS[hi];
+  const t = (percent-a.percent)/(b.percent-a.percent);
+  const blend = (x:number,y:number,f:number) => Number((x+(y-x)*f).toFixed(6));
+  const shine = Math.max(0,(percent-75)/25);
+  return {percent, core:blend(a.core,b.core,t), halo:blend(a.halo,b.halo,t),
+    visualHalo:blend(blend(a.halo,b.halo,t), .66, shine), haloScale:blend(1,1.08,shine), animationFloor:blend(.06,.12,shine),
+    highlightRx:blend(1.15,1.85,shine), highlightRy:blend(1.8,2.45,shine), highlightOpacity:blend(.8,1,shine)};
+}
 export function garlandDuration(pattern: unknown, speed: unknown): number {
   return GARLAND_PATTERNS.find(p => p.id === normalizeGarlandPattern(pattern))!.seconds * garlandSpeed(speed).factor;
 }
@@ -52,25 +79,28 @@ export function garlandPhases(value: unknown, animated = true, speed: unknown = 
       (pattern.id === 'chase' || pattern.id === 'wave' || pattern.id === 'mixed' ? Math.floor(i / 2) : i) % groups === phase),
   }));
 }
-export interface ChristmasSettings { mode: ChristmasMode; motion: ChristmasMotion; snow: boolean; snowContinuous: boolean; santa: ChristmasSantaMode; santaContinuous: boolean; garland: boolean; garlandAnimated: boolean; garlandPattern: GarlandPattern; garlandPalette: GarlandPalette; garlandSpeed: GarlandSpeed; garlandIntensity: GarlandIntensity; tree: boolean; seasonalReveal: boolean; taskbarIcon: boolean; trayIcon: boolean; desktopIcon: boolean }
+export interface ChristmasSettings { mode: ChristmasMode; motion: ChristmasMotion; snow: boolean; snowContinuous: boolean; snowAccumulation?: boolean; santa: ChristmasSantaMode; santaContinuous: boolean; garland: boolean; garlandAnimated: boolean; garlandPattern: GarlandPattern; garlandPalette: GarlandPalette; garlandSpeed: GarlandSpeed; garlandIntensity: GarlandIntensity; garlandBrightness?: number; tree: boolean; seasonalReveal: boolean; taskbarIcon: boolean; trayIcon: boolean; desktopIcon: boolean }
 export function normalizeChristmas(value: unknown): ChristmasSettings {
   const v = value && typeof value === 'object' ? value as Partial<ChristmasSettings> : {};
   return { mode: v.mode === 'off' || v.mode === 'on' ? v.mode : 'auto',
     motion: v.motion === 'static' || v.motion === 'continuous' ? v.motion : 'brief',
     snow: v.snow !== false, snowContinuous: v.snowContinuous !== false,
+    ...(v.snowAccumulation === true ? {snowAccumulation:true} : {}),
     santa: v.santa === 'off' || v.santa === 'santa' || v.santa === 'sleigh' ? v.santa : (v.tree !== false || v.garland !== false ? 'sleigh' : 'off'),
     santaContinuous: v.santaContinuous !== false,
-    garland: v.garland !== false, garlandAnimated: v.garlandAnimated !== false, garlandPattern: normalizeGarlandPattern(v.garlandPattern), garlandPalette: garlandPalette(v.garlandPalette).id, garlandSpeed: garlandSpeed(v.garlandSpeed).id, garlandIntensity: garlandIntensity(v.garlandIntensity).id, tree: v.tree !== false,
+    garland: v.garland !== false, garlandAnimated: v.garlandAnimated !== false, garlandPattern: normalizeGarlandPattern(v.garlandPattern), garlandPalette: garlandPalette(v.garlandPalette).id, garlandSpeed: garlandSpeed(v.garlandSpeed).id, garlandIntensity: garlandIntensity(v.garlandIntensity).id,
+    ...(typeof v.garlandBrightness === "number" && Number.isFinite(v.garlandBrightness) ? {garlandBrightness:garlandBrightness(v.garlandBrightness)} : {}), tree: v.tree !== false,
     seasonalReveal: v.seasonalReveal === true, taskbarIcon: v.taskbarIcon === true, trayIcon: v.trayIcon === true, desktopIcon: v.desktopIcon === true };
 }
-/** Reset only the four recipe fields, not the seasonal or animation switches. */
-export function garlandRecipeReset(value: unknown): Pick<ChristmasSettings, 'garlandPattern' | 'garlandPalette' | 'garlandSpeed' | 'garlandIntensity'> | null {
+/** Reset only recipe fields (including optional custom brightness), not seasonal or animation switches. */
+export function garlandRecipeReset(value: unknown): Pick<ChristmasSettings, 'garlandPattern' | 'garlandPalette' | 'garlandSpeed' | 'garlandIntensity' | 'garlandBrightness'> | null {
   const current = normalizeChristmas(value);
   const defaults = normalizeChristmas(undefined);
   const patch = { garlandPattern: defaults.garlandPattern, garlandPalette: defaults.garlandPalette,
-    garlandSpeed: defaults.garlandSpeed, garlandIntensity: defaults.garlandIntensity };
+    garlandSpeed: defaults.garlandSpeed, garlandIntensity: defaults.garlandIntensity,
+    ...(current.garlandBrightness !== undefined ? {garlandBrightness: undefined} : {}) };
   return current.garlandPattern === patch.garlandPattern && current.garlandPalette === patch.garlandPalette &&
-    current.garlandSpeed === patch.garlandSpeed && current.garlandIntensity === patch.garlandIntensity ? null : patch;
+    current.garlandSpeed === patch.garlandSpeed && current.garlandIntensity === patch.garlandIntensity && current.garlandBrightness === undefined ? null : patch;
 }
 export function christmasActive(mode: ChristmasMode, date = new Date()): boolean {
   return mode === 'on' || (mode === 'auto' && date.getMonth() === 11);
@@ -80,7 +110,36 @@ export function christmasReveal<T extends string>(selected: T, value: unknown, d
   return p.seasonalReveal && christmasActive(p.mode, date) ? 'noel' : selected;
 }
 export function christmasSnowCount(profile: unknown): number {
-  return profile === 'eco' ? 0 : profile === 'ultra' ? 20 : profile === 'premium' ? 16 : 10;
+  return profile === 'eco' ? 0 : profile === 'ultra' ? 24 : profile === 'premium' ? 18 : 12;
+}
+
+export interface ChristmasSnowFlake {
+  x: number; size: number; duration: number; delay: number; drift: number;
+  sway: number; opacity: number; blur: number; landing: number; scale: number;
+  spin: number; crystal: boolean;
+}
+function snowNoise(index: number, salt = 0): number {
+  const i = Number.isSafeInteger(index) && index >= 0 ? index + 1 : 1;
+  const value = Math.sin((i * 12.9898) + (salt * 78.233)) * 43758.5453123;
+  return value - Math.floor(value);
+}
+/** Stable deterministic flakes: same particle budget, more natural sizes and trajectories. */
+export function christmasSnowFlake(index: number): ChristmasSnowFlake {
+  const x = christmasSnowX(index);
+  const depth = snowNoise(index, 1);
+  const side = snowNoise(index, 2) >= .5 ? 1 : -1;
+  const crystal = index % 3 === 0;
+  const size = Number((crystal ? 5.6 + depth * 3.4 : 2.3 + depth * 2.8).toFixed(2));
+  const duration = Number((6.8 + snowNoise(index, 3) * 5.1 + (1 - depth) * .9).toFixed(2));
+  const delay = Number((snowNoise(index, 4) * -8.4).toFixed(2));
+  const drift = Number((side * (12 + snowNoise(index, 5) * 24)).toFixed(2));
+  const sway = Number(((4 + snowNoise(index, 6) * 10) * side).toFixed(2));
+  const opacity = Number((.44 + depth * .42).toFixed(2));
+  const blur = Number(((1 - depth) * 1.25).toFixed(2));
+  const landing = Number((2 + depth * 8).toFixed(2));
+  const scale = Number((.76 + depth * .34).toFixed(2));
+  const spin = Number((side * (55 + snowNoise(index, 7) * 95)).toFixed(2));
+  return { x, size, duration, delay, drift, sway, opacity, blur, landing, scale, spin, crystal };
 }
 
 /** Independent opt-in; the normal icon preference is never overwritten. */
@@ -200,4 +259,17 @@ export function observeChristmasVisibility(doc: Document, publish: (visible: boo
     reduced.removeEventListener('change', update);
     forced.removeEventListener('change', update);
   };
+}
+
+/** The optional bank is a bounded decorative layer, never a particle store. */
+export function christmasSnowBank(settings: ChristmasSettings, profile: unknown, visible: boolean): 'off' | 'static' | 'settle' {
+  if (settings.mode === 'off' || !settings.snow || settings.snowAccumulation !== true) return 'off';
+  return christmasSnowMotion(settings,profile,visible) === 'static' ? 'static' : 'settle';
+}
+/** Local calendar; not tied to December-only icon or revelation policies. */
+export function seasonalGreeting(mode: ChristmasMode, date = new Date()): 'christmas' | 'new-year' | null {
+  if (mode === 'off' || !Number.isFinite(date.getTime())) return null;
+  if (date.getMonth() === 11 && date.getDate() === 25) return 'christmas';
+  if (date.getMonth() === 0 && date.getDate() === 1) return 'new-year';
+  return null;
 }

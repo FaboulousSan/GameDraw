@@ -201,7 +201,7 @@ fn asset_edition(name: &str) -> &'static str {
 }
 fn client() -> Result<reqwest::Client, String> {
     reqwest::Client::builder().https_only(true)
-        .user_agent("GameDraw/1.0.9 (+GitHub Releases updater)")
+        .user_agent(concat!("GameDraw/", env!("CARGO_PKG_VERSION"), " (+GitHub Releases updater)"))
         .timeout(Duration::from_secs(90))
         .build().map_err(|e| format!("Client GitHub : {e}"))
 }
@@ -336,13 +336,15 @@ async fn download_to_path(app:&AppHandle,directory:&std::path::Path,asset:&Asset
         let mut hash = Sha256::new();
         let mut bytes_total=0u64;
         let mut last_reported=0u64;
+        // At most 200 intermediate progress notifications, plus the final byte count.
+        let report_step = (asset.size / 200).max(512 * 1024);
         let _=app.emit("gamedraw:update-download-progress",DownloadProgress{request_id,received:0,total:asset.size,phase:"receiving"});
         while let Some(chunk)=resp.chunk().await.map_err(|e|format!("Lecture réseau interrompue : {e}"))? {
             bytes_total+=chunk.len() as u64;
             if bytes_total>MAX_DOWNLOAD || bytes_total>asset.size {return Err("Taille du fichier supérieure à celle annoncée.".into());}
             hash.update(&chunk);
             file.write_all(&chunk).map_err(|e|format!("Écriture disque : {e}"))?;
-            if bytes_total.saturating_sub(last_reported)>=512*1024 || bytes_total==asset.size {
+            if bytes_total.saturating_sub(last_reported)>=report_step || bytes_total==asset.size {
                 let _=app.emit("gamedraw:update-download-progress",DownloadProgress{request_id,received:bytes_total,total:asset.size,phase:"receiving"});
                 last_reported=bytes_total;
             }
